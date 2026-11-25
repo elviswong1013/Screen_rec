@@ -1,0 +1,54 @@
+# 009A v7 失败轨迹负对照
+
+只临时修改 model.mjs，随后逐字节恢复；退出码均为 1。既有 v4/v6 负对照见 negative-controls-v6.txt。
+
+## 负对照 4
+
+PASS MODE-H6
+PASS MODE-NAIVE
+PASS RETURN-LATE
+PASS RETURN-EARLY
+PASS MEDIA-DROP
+PASS MEDIA-TRIM
+FAIL COMBO-CANCEL-V6
+  step 8 in [10201,"packet","LATE",4848]
+    content: want [["video",0,4,{"const":"F"}],["a0",0,4800,{"const":0}],["a0",4800,4848,{"rampFrom":49}]] got [["video",0,4,{"const":"F"}],["a0",0,4800,{"const":0}],["a0",4800,4848,{"rampFrom":49}],["a0",4848,4944,{"rampFrom":1}]]
+FAIL COMBO-FAIL-V7
+  step 8 in [10201,"packet","LATE",4848]
+    content: want [["video",0,4,{"const":"F"}],["a0",0,4800,{"const":0}],["a0",4800,4848,{"rampFrom":49}]] got [["video",0,4,{"const":"F"}],["a0",0,4800,{"const":0}],["a0",4800,4848,{"rampFrom":49}],["a0",4848,4944,{"rampFrom":1}]]
+report: docs/spikes/009a-startup-model/raw/report-v7.json
+exit=1
+
+## 负对照 5
+
+PASS MODE-H6
+PASS MODE-NAIVE
+PASS RETURN-LATE
+PASS RETURN-EARLY
+PASS MEDIA-DROP
+PASS MEDIA-TRIM
+FAIL COMBO-CANCEL-V6
+  step 9 in [10202,"releaseProof","dir"]
+    admission: want "held" got "free"
+    returns: want [] got [[10202,"E_START_CANCELLED",null,false]]
+FAIL COMBO-FAIL-V7
+  step 9 in [10202,"releaseProof","dir"]
+    admission: want "held" got "free"
+    returns: want [] got [[10202,"E_START_FAILED",[0],false]]
+report: docs/spikes/009a-startup-model/raw/report-v7.json
+exit=1
+
+## 负对照 6
+
+PASS MODE-H6
+PASS MODE-NAIVE
+PASS RETURN-LATE
+PASS RETURN-EARLY
+PASS MEDIA-DROP
+PASS MEDIA-TRIM
+PASS COMBO-CANCEL-V6
+FAIL COMBO-FAIL-V7
+  step 6 in [10105,"fail",0,"E_START_FAILED"]
+    stopHeld: want [[10105,"dir"]] got []
+report: docs/spikes/009a-startup-model/raw/report-v7.json
+exit=1

@@ -1,0 +1,152 @@
+{
+  "schema": 1,
+  "note": "UI expectations from conv§10, DR-8, NR-P0-3 and counterexamples X7-X9. Rows: R0 = both monitors ready; RD = mon0 status changed to unsupported. Instance ids start at 1 in selection order. `invoke` expectations omit planKey: the checker compares it with the public planKey recorded right after the click that opened the validation (U2).",
+  "defaultCfg": {"tier":"A","rows":[
+    {"key":"mon0","status":"ready","source_w":1920,"source_h":1080},
+    {"key":"mon1","status":"ready","source_w":2560,"source_h":1440}]},
+  "rowsR0": [
+    {"key":"mon0","status":"ready","source_w":1920,"source_h":1080},
+    {"key":"mon1","status":"ready","source_w":2560,"source_h":1440}],
+  "rowsRD": [
+    {"key":"mon0","status":"unsupported","source_w":1920,"source_h":1080},
+    {"key":"mon1","status":"ready","source_w":2560,"source_h":1440}],
+  "rowsR3": [
+    {"key":"mon0","status":"ready","source_w":1920,"source_h":1080},
+    {"key":"mon1","status":"ready","source_w":2560,"source_h":1440},
+    {"key":"mon2","status":"ready","source_w":1280,"source_h":720}],
+  "scenarios": [
+    {"id":"U-POS","src":["DR-8","DR-10"],"selected":["mon0"],"steps":[
+      {"ev":{"t":"ack"}},
+      {"ev":{"t":"click"},"out":{"invoke":null,"notice":null},"snap":{"busy":true}},
+      {"ev":{"t":"vresp","vid":1,"rows":"R0"},"out":{"invoke":{"selInsts":[1],"queryId":0,"tier":"A"},"notice":null},"snap":{"busy":true}},
+      {"ev":{"t":"sresp","ok":true},"out":{"invoke":null},"snap":{"busy":false,"selInsts":[]}}],
+      "final":{"invokeCount":1,"appliedCount":1}},
+
+    {"id":"U-X7","src":["X7","DR-8"],"selected":["mon0"],"steps":[
+      {"ev":{"t":"ack"}},
+      {"ev":{"t":"click"},"snap":{"busy":true}},
+      {"ev":{"t":"remove","key":"mon0"},"snap":{"selInsts":[]}},
+      {"ev":{"t":"select","key":"mon0"},"snap":{"selInsts":[2]}},
+      {"ev":{"t":"vresp","vid":1,"rows":"R0"},"out":{"invoke":null,"notice":null,"rowsReplaced":false},"snap":{"busy":false}},
+      {"ev":{"t":"click"},"out":{"invoke":null,"notice":"confirm"},"snap":{"busy":false}}],
+      "final":{"invokeCount":0,"appliedCount":0}},
+
+    {"id":"U-X8","src":["X8","NR-P0-3"],"selected":["mon0"],"steps":[
+      {"ev":{"t":"click"},"out":{"invoke":null,"notice":"confirm"},"snap":{"busy":false}},
+      {"ev":{"t":"ack"}},
+      {"ev":{"t":"tier","tier":"B"}},
+      {"ev":{"t":"click"},"out":{"invoke":null,"notice":"confirm"},"snap":{"busy":false}}],
+      "final":{"invokeCount":0}},
+
+    {"id":"U-X9","src":["X9","conv§10.3"],"selected":["mon0"],"steps":[
+      {"ev":{"t":"ack"}},
+      {"ev":{"t":"click"}},
+      {"ev":{"t":"vresp","vid":1,"rows":"R0"},"out":{"invoke":{"selInsts":[1],"queryId":0,"tier":"A"}}},
+      {"ev":{"t":"select","key":"mon1"},"snap":{"selInsts":[1,2]}},
+      {"ev":{"t":"sresp","ok":false,"code":"E_ENCODER_PARAMETERS_REFUSED","ridx":[0]},"out":{"invoke":null,"notice":null,"rowsReplaced":false},"snap":{"busy":false,"refusedKeys":[]}}],
+      "final":{"invokeCount":1,"appliedCount":0}},
+
+    {"id":"U-R1","src":["conv§10.2-5","DR-8"],"selected":["mon0"],"steps":[
+      {"ev":{"t":"ack"}},
+      {"ev":{"t":"click"}},
+      {"ev":{"t":"vresp","vid":1,"rows":"RD"},"out":{"invoke":null,"notice":"requery","rowsReplaced":true},"snap":{"busy":false,"rows":"RD"}}],
+      "final":{"invokeCount":0}},
+
+    {"id":"U-R2","src":["DR-8","conv§10.1"],"selected":["mon0"],"steps":[
+      {"ev":{"t":"ack"}},
+      {"ev":{"t":"click"}},
+      {"ev":{"t":"refresh"},"snap":{"displayQueryId":1}},
+      {"ev":{"t":"vresp","vid":1,"rows":"R0"},"out":{"invoke":null,"notice":null,"rowsReplaced":false},"snap":{"busy":false,"displayQueryId":1}}],
+      "final":{"invokeCount":0}},
+
+    {"id":"U-R3","src":["conv§10.1"],"selected":["mon0"],"steps":[
+      {"ev":{"t":"refresh"}},
+      {"ev":{"t":"refresh"},"snap":{"displayQueryId":2}},
+      {"ev":{"t":"planresp","queryId":1,"rows":"RD"},"out":{"rowsReplaced":false},"snap":{"rows":"R0"}},
+      {"ev":{"t":"planresp","queryId":2,"rows":"RD"},"out":{"rowsReplaced":true},"snap":{"rows":"RD"}}]},
+
+    {"id":"U-S1","src":["conv§10.3"],"selected":["mon0"],"steps":[
+      {"ev":{"t":"ack"}},
+      {"ev":{"t":"click"}},
+      {"ev":{"t":"vresp","vid":1,"rows":"R0"},"out":{"invoke":{"selInsts":[1]}}},
+      {"ev":{"t":"sresp","ok":false,"code":"E_START_SIZE_MISMATCH","rows":"RD"},"out":{"invoke":null,"notice":"mismatch","rowsReplaced":true},"snap":{"busy":false,"selInsts":[1],"rows":"RD"}}],
+      "final":{"appliedCount":1}},
+
+    {"id":"U-S2","src":["conv§10.3","X9"],"selected":["mon0"],"steps":[
+      {"ev":{"t":"ack"}},
+      {"ev":{"t":"click"}},
+      {"ev":{"t":"vresp","vid":1,"rows":"R0"},"out":{"invoke":{"selInsts":[1]}}},
+      {"ev":{"t":"select","key":"mon1"}},
+      {"ev":{"t":"sresp","ok":false,"code":"E_START_SIZE_MISMATCH","rows":"RD"},"out":{"invoke":null,"notice":null,"rowsReplaced":false},"snap":{"rows":"R0","busy":false}}],
+      "final":{"appliedCount":0}},
+
+    {"id":"U-S3","src":["conv§10.3","NR-P0-3"],"selected":["mon0"],"steps":[
+      {"ev":{"t":"ack"}},
+      {"ev":{"t":"click"}},
+      {"ev":{"t":"vresp","vid":1,"rows":"R0"},"out":{"invoke":{"selInsts":[1]}}},
+      {"ev":{"t":"sresp","ok":false,"code":"E_START_CANCELLED"},"out":{"invoke":null,"notice":null,"rowsReplaced":false},"snap":{"busy":false,"selInsts":[1],"rows":"R0"}},
+      {"ev":{"t":"click"},"out":{"invoke":null,"notice":"confirm"},"snap":{"busy":false}}],
+      "final":{"invokeCount":1,"appliedCount":1}},
+
+    {"id":"U-S4","src":["conv§10.3"],"selected":["mon0","mon1"],
+     "cfg":{"tier":"A","rows":[
+       {"key":"mon0","status":"ready","source_w":1920,"source_h":1080},
+       {"key":"mon1","status":"ready","source_w":2560,"source_h":1440},
+       {"key":"mon2","status":"ready","source_w":1280,"source_h":720}]},
+     "steps":[
+      {"ev":{"t":"ack"}},
+      {"ev":{"t":"click"}},
+      {"ev":{"t":"vresp","vid":1,"rows":"R3"},"out":{"invoke":{"selInsts":[1,2]}}},
+      {"ev":{"t":"select","key":"mon2"},"snap":{"selInsts":[1,2,3]}},
+      {"ev":{"t":"sresp","ok":true},"snap":{"selInsts":[3],"busy":false}}]},
+
+    {"id":"U-S5","src":["conv§10.2-1"],"selected":["mon0"],"steps":[
+      {"ev":{"t":"ack"}},
+      {"ev":{"t":"click"},"snap":{"busy":true}},
+      {"ev":{"t":"click"},"out":{"invoke":null,"notice":null},"snap":{"busy":true}},
+      {"ev":{"t":"vresp","vid":1,"rows":"R0"},"out":{"invoke":{"selInsts":[1],"queryId":0}}}]},
+
+    {"id":"U-S6","src":["conv§10.3"],"selected":["mon0"],"steps":[
+      {"ev":{"t":"ack"}},
+      {"ev":{"t":"click"}},
+      {"ev":{"t":"vresp","vid":1,"rows":"R0"},"out":{"invoke":{"selInsts":[1]}}},
+      {"ev":{"t":"sresp","ok":false,"code":"E_ENCODER_PARAMETERS_REFUSED","ridx":[0]},"out":{"invoke":null,"notice":"refused"},"snap":{"busy":false,"refusedKeys":["mon0"]}}],
+      "final":{"appliedCount":1}}
+  ],
+  "responseOwnershipCases": [
+    {"id":"U-LATE","src":"DR-8; conv§10.1–3","given":"pending validation 2, busy, confirmed, display instance B","input":"validation 1 returns failure or equal rows","expect":"busy stays true, pending stays 2, confirmation and B rows unchanged, no invoke"},
+    {"id":"U-LATE-START","src":"conv§10.3","given":"invoke 2 busy, reply 1 already consumed","input":"duplicate success 1","expect":"invoke 2 stays busy, selections and rows unchanged"},
+    {"id":"U-SAME","src":"V4:409,423","given":"valid click on mon0 at tier A","input":"select mon0 again; tier A; remove absent mon9; equal validation returns","expect":"exactly one invoke with original mon0 instance"},
+    {"id":"U-FIELDS","src":"V4:423","given":"valid pending click","input":"same status/source_w/source_h, different display-only output_w","expect":"exactly one invoke; displayed plan unchanged"},
+    {"id":"U-BAD-HEIGHT","src":"V4:423","given":"ready mon0 1920x1080, pending click","input":"matching response identity, still ready but source_h=1079","expect":"zero invoke; show new height; exit busy; next click requires confirmation"},
+    {"id":"U-RECHECK-ERR","src":"V4:423","given":"click for current plan","input":"matching validation rejects","expect":"current rows unavailable; no invoke; busy false; confirmation reset"},
+    {"id":"U-STICKY","src":"V4:424","given":"current ERR-07 on mon0","input":"click; explicit refresh","expect":"click issues no invoke or query; refresh clears refusal and requests a new plan"}
+  ],
+  "exhaustive": {
+    "src":["DR-8","NR-P0-3","DR-10"],
+    "start": {"selected":["mon0"],"noticeConfirmed":true},
+    "maxLen": 4,
+    "alphabet": [
+      {"t":"click"},
+      {"t":"vresp","vid":"$pending","rows":"$same"},
+      {"t":"vresp","vid":"$pending","rows":"$diff"},
+      {"t":"select","key":"mon1"},
+      {"t":"remove","key":"mon0"},
+      {"t":"tier","tier":"B"},
+      {"t":"refresh"},
+      {"t":"planresp","queryId":"$current","rows":"$diff"},
+      {"t":"sresp","ok":true},
+      {"t":"sresp","ok":false,"code":"E_START_SIZE_MISMATCH","rows":"$diff"},
+      {"t":"sresp","ok":false,"code":"E_ENCODER_PARAMETERS_REFUSED","ridx":[0]},
+      {"t":"sresp","ok":false,"code":"E_START_CANCELLED"},
+      {"t":"ack"}],
+    "payloads": {
+      "$pending": "the public pendingVid at generation time; if null the event is still sent with vid null",
+      "$current": "the public displayQueryId at generation time",
+      "$same": "a copy of the public rows at generation time",
+      "$diff": "the public rows with mon0.status replaced by 'unsupported'"
+    },
+    "invariants": ["U1","U2","U3","U4","U5","U6"],
+    "maxFailures": 5
+  }
+}

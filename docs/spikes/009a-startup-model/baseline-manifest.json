@@ -1,0 +1,256 @@
+{
+  "head": "5eb6338d385ab2c310f9b9d395e817351a1b1785",
+  "note": "Spike 009a-startup-model baseline: SHA256 of every existing file the spike must leave byte-identical (24 spec/source/tool files, every sr-itests source file, and every tracked file the user had already modified), plus a digest over the whole git-visible tree. AC-10 compares against this table.",
+  "file_count": 61,
+  "files": {
+    "crates/sr-capture/src/canvas.rs": {
+      "bytes": 19864,
+      "sha256": "2442177445E5E48DDEE8C541B1C9FC3DB26F4FE9F098E650383718D790D4C5F8"
+    },
+    "crates/sr-capture/src/region.rs": {
+      "bytes": 7691,
+      "sha256": "2BA166A6D12706A341695E47604D5EC52936E8967AE73D652C9DE928815B8B6E"
+    },
+    "crates/sr-capture/src/wgc.rs": {
+      "bytes": 15345,
+      "sha256": "00A0F93A46FA01188E14336FB273F5AA3B7F984333F861DA36AC3D62D0B52E54"
+    },
+    "crates/sr-core/src/error.rs": {
+      "bytes": 2901,
+      "sha256": "26A4811F50C683DFF803C59F629578D203DF32F374C0353E5724C9AEAC7B92E8"
+    },
+    "crates/sr-core/src/lib.rs": {
+      "bytes": 1192,
+      "sha256": "4BE59E4E5FAB6C159DB8D18A320CFBFF091D3AAC87F2BDBA4CA814C1CB3197BE"
+    },
+    "crates/sr-core/src/tools.rs": {
+      "bytes": 8906,
+      "sha256": "F3750335E46B5371E9F6D6A4F4C491B42DF4A4F3622B8450F83F304BB18B862E"
+    },
+    "crates/sr-merge/src/merge.rs": {
+      "bytes": 27200,
+      "sha256": "9C9CD3C8A73A1FC949EE7E9A69B981A01465C97DFB340EE4C630BC15DD54699A"
+    },
+    "crates/sr-pipeline/src/epoch.rs": {
+      "bytes": 6119,
+      "sha256": "D17AC36BEDD2484E8999AF82BEA12C3A717773E47AEF1BCF7F03C7B510331175"
+    },
+    "crates/sr-pipeline/src/finalize.rs": {
+      "bytes": 56587,
+      "sha256": "62E9840D25DC11A6A636CAF27DA2C67DF0142204227A01CD451200AD5D6603F5"
+    },
+    "crates/sr-pipeline/src/probe.rs": {
+      "bytes": 10445,
+      "sha256": "01D7AAE6112898E79E2895AF35761A227396BA1E2BB8C49E13A928F97AFDC3E3"
+    },
+    "crates/sr-pipeline/src/recovery.rs": {
+      "bytes": 61665,
+      "sha256": "45472A60E55C9408896FD518DAEBA045F7D9D7801B0F37015218AA64B8A7F095"
+    },
+    "crates/sr-pipeline/src/route.rs": {
+      "bytes": 179865,
+      "sha256": "12BF3306101D39967F68C3FC9247E5520052CB82BB5C7E6BD9C4AB5808DB1377"
+    },
+    "crates/sr-pipeline/src/sidecar.rs": {
+      "bytes": 30305,
+      "sha256": "6513D43267F9CCDAD6156B7D72B933BF09AC069D330DC49D526EF63F97906E0A"
+    },
+    "crates/sr-pipeline/tests/ffmpeg_args_snapshot.rs": {
+      "bytes": 14777,
+      "sha256": "D99B970C9074AA69A9522E41C5DC313AE56F23F88E8D7FA5508E7C4C40BA72F2"
+    },
+    "docs/design/009-source-aspect-and-region-cancel.md": {
+      "bytes": 28508,
+      "sha256": "9A2B2570B371CCCDCB6DCC6D99ACA4CF6A3C11D91FF41909001CCDCE7E23C835"
+    },
+    "docs/design/ui-spec.md": {
+      "bytes": 19552,
+      "sha256": "A75E5B4CE1A2E22923986AE7C81BE9AECD8E0AFA97F4AF73D5CA615AD183B872"
+    },
+    "docs/prd/009-source-aspect-and-region-cancel.md": {
+      "bytes": 15523,
+      "sha256": "2AD473DD3960B71F9C71B6D92470FC547B6F6345966A7736FB2208F2D4647315"
+    },
+    "docs/reviews/009-contract-migration-proposal-2026-11-20.md": {
+      "bytes": 64373,
+      "sha256": "9BD8156D4E947C9BA6A16E342EA48E13C6ED86BDFCC79FF9AC12D04493C09E4A"
+    },
+    "docs/reviews/009a-milestone-a-contract-migration-proposal-2026-11-24.md": {
+      "bytes": 59680,
+      "sha256": "45CCC52DF15BF63245B794D7655D70E189149AA6CECD4ED91DC5E634E3B21F52"
+    },
+    "docs/reviews/009a-startup-contract-convergence-2026-11-24.md": {
+      "bytes": 25122,
+      "sha256": "D9568813AE56EA734CCF2AF14051984F11BC50A34F1AFEA6AD5D93B98F18DBEF"
+    },
+    "specs/001-screen-recorder.md": {
+      "bytes": 39845,
+      "sha256": "2E1100D8AF5AB586586527DEFC037A83844AD180A2757188933FFEE9486719F2"
+    },
+    "specs/009-source-aspect-and-region-cancel.md": {
+      "bytes": 164222,
+      "sha256": "31A79A4BF3FA13C282D53D153A9C495FA0F5288F68436F6977E10C7BA2A238C7"
+    },
+    "specs/009a-source-aspect-output.md": {
+      "bytes": 93181,
+      "sha256": "CC3C95BCE3655E8E62C1371EAF0BD98058B6454A9C66F63F9952629712E14E63"
+    },
+    "src-tauri/Cargo.toml": {
+      "bytes": 1809,
+      "sha256": "B72E7CEB612591631460ECE852B994659CCCC1FBEE1E927D5CC202C630C78E7F"
+    },
+    "src-tauri/build.rs": {
+      "bytes": 94,
+      "sha256": "92C892C53B4C01E837826FF6B0F98DE84B34B340A38FF547F57B12BE4D7BEEEF"
+    },
+    "src-tauri/icons/icon.ico": {
+      "bytes": 63298,
+      "sha256": "7A7530EC6F04B1DC07E049257053352771F3F18CC9C96765328F4ED2D83D208D"
+    },
+    "src-tauri/src/commands.rs": {
+      "bytes": 127819,
+      "sha256": "0BD18171856E5A975F0E5E39C92BF88E75401CCBA7068BA7701F5EBB375F2DEA"
+    },
+    "src-tauri/src/lib.rs": {
+      "bytes": 28930,
+      "sha256": "19321F3941715671CF5E7C3DC0E196A119D4658EF6FC6FA8FF949F1724404F9A"
+    },
+    "src-tauri/src/region.rs": {
+      "bytes": 49545,
+      "sha256": "B3FF9EC9CFA5C1EA633F8577CC02DF37A7CA212569883A8C4E6912A9B48B1291"
+    },
+    "src-tauri/tauri.conf.json": {
+      "bytes": 1264,
+      "sha256": "A6AF3DB0DCBE7286FC24A21B50AEA40068FD882C2F3F739936294A64100415FE"
+    },
+    "src-tauri/tests/region_border_windows.rs": {
+      "bytes": 45872,
+      "sha256": "135C891F078BE7046A9E40AA8C71A312566A10B1749EFFAD6C98343102E791CB"
+    },
+    "tests/sr-itests/tests/audio_isolation.rs": {
+      "bytes": 43891,
+      "sha256": "20BDC998B8CE7D8EB2432196FD475A49C68779627EC3F42900611D2BA97A2AE7"
+    },
+    "tests/sr-itests/tests/audio_m6.rs": {
+      "bytes": 54137,
+      "sha256": "9C4F075D0D531943793F38BC0DC69FCDC806B3923BD564C9F6056BCEE208E2E6"
+    },
+    "tests/sr-itests/tests/container.rs": {
+      "bytes": 51093,
+      "sha256": "70E859A5DC15C937AC66678EC2D7999481B29FD60161D4127F5B7A0547C7B842"
+    },
+    "tests/sr-itests/tests/endpoint_audio.rs": {
+      "bytes": 28735,
+      "sha256": "81CEB9F9660385936440E1673C0411ED0EB83C92C7B1C280D4B63DA60FD6EF87"
+    },
+    "tests/sr-itests/tests/enum_audio.rs": {
+      "bytes": 8805,
+      "sha256": "AAA8D17FD797B50C917B309D31D1FBBCE24D9835F23C3A8812563B9E7DB0CE12"
+    },
+    "tests/sr-itests/tests/enum_targets.rs": {
+      "bytes": 16925,
+      "sha256": "278C7E57EEBD2A3662DADC63EB063D69A0F73874F82E56B750B739FEFD13346C"
+    },
+    "tests/sr-itests/tests/m11_audio_only_recovery.rs": {
+      "bytes": 10565,
+      "sha256": "7419512BBCECF33DB1AC07CD5CDC0F282596136EBF2D3BB7171E83DFB099BD12"
+    },
+    "tests/sr-itests/tests/m11_encoder_setting.rs": {
+      "bytes": 3296,
+      "sha256": "45CCED107A28A6DC089496AB4FEF7FD98EEDB2C280B1D59F59C49A6C7B3E5A74"
+    },
+    "tests/sr-itests/tests/m11_route_commit.rs": {
+      "bytes": 10842,
+      "sha256": "AC44DABBB02759DE86265C6C58070F73857A9FD4CE2BFA22EFB528BBEE71070E"
+    },
+    "tests/sr-itests/tests/merge.rs": {
+      "bytes": 27516,
+      "sha256": "9ECC60F1746D5B3C55AFB86966D8BD1D8E9D25F14C255FCE5ABDCF50EA5112E8"
+    },
+    "tests/sr-itests/tests/multi_route.rs": {
+      "bytes": 58229,
+      "sha256": "48AA2295220AEA41B165D32DA339B65C5C55C303219FBF663F70F4080A0A5086"
+    },
+    "tests/sr-itests/tests/multi_route_audio_dual.rs": {
+      "bytes": 7301,
+      "sha256": "081433C18E685992071E17BDAC52A158133014F774E7F0C3339E13598D22B5B8"
+    },
+    "tests/sr-itests/tests/probe.rs": {
+      "bytes": 10294,
+      "sha256": "095E7467FC00827C38829B6E0E920E3BCACE3B72EA04E1B945DBC612D77A54D7"
+    },
+    "tests/sr-itests/tests/recovery.rs": {
+      "bytes": 55510,
+      "sha256": "69B3049295B38237C351C455985F4483A46689F835F06A6FA3114147F2E4A135"
+    },
+    "tests/sr-itests/tests/region_video.rs": {
+      "bytes": 56922,
+      "sha256": "E2EC1F6D1A6A6776B4DE1F93970BDB331C701DB879C124CDDBD1F24CA31FAED8"
+    },
+    "tests/sr-itests/tests/render_endpoints.rs": {
+      "bytes": 4874,
+      "sha256": "7A1400BC39E98C13DBE97255D7F12AAEF28428480A3CD9A9974987F2C0A117D6"
+    },
+    "tests/sr-itests/tests/route.rs": {
+      "bytes": 39122,
+      "sha256": "9DEC6BFA6093FA0482F199089764AAA517F278E0296124843DC66EE557BEE6CB"
+    },
+    "tests/sr-itests/tests/sample_rate.rs": {
+      "bytes": 19309,
+      "sha256": "CC118A4F5772E54A4823D5116AADEDE14F17AF093A00C18B3C92E384AADD41B3"
+    },
+    "tests/sr-itests/tests/shot.rs": {
+      "bytes": 37868,
+      "sha256": "F8A13343F121FFF870DEAC3441D26A7DEBD4B2E3ACB1869FF8BB88DBCF4A257D"
+    },
+    "tests/sr-itests/tests/soak.rs": {
+      "bytes": 26299,
+      "sha256": "91BAC06674CE9F0D682850423D81A4C45508CA6ED231F80D08B23D090632CC2A"
+    },
+    "tests/sr-itests/tests/soak_dual.rs": {
+      "bytes": 13360,
+      "sha256": "B2D33BAC3B7E2C5B2E62DC324B60951094D19969CB5CFA397F9526732D10D69B"
+    },
+    "tests/sr-itests/tests/sync.rs": {
+      "bytes": 59770,
+      "sha256": "694592770C88AAFA46C5F156FAC082B835AAB2EBFD6F7208E1E8117490159858"
+    },
+    "tests/sr-itests/tests/sync_dual.rs": {
+      "bytes": 30522,
+      "sha256": "E4D58F70BF8B5906E7A16D4FB42A1AD5E220A0D2F4F93FDAA565D4A257B61F0D"
+    },
+    "tests/ui/region_controls.test.cjs": {
+      "bytes": 58518,
+      "sha256": "8FB8F90459B41EBA2C3A0669266C58BCF88DBA5B06FDE434DF864B2EA6F1706A"
+    },
+    "tools/ui/region-record.mjs": {
+      "bytes": 22696,
+      "sha256": "64C22C4177A98514DD66B458CCB9AE532207F1DE88D5694A5EF571BFFD0BCC35"
+    },
+    "tools/ui/settings-sample-rate.mjs": {
+      "bytes": 28083,
+      "sha256": "FA7D80A4E7462DF0F769BF0D954298CE6F02EB243AEF2F1351F983C8FB58ACB2"
+    },
+    "ui/api.js": {
+      "bytes": 33314,
+      "sha256": "DEF735347EA432C03FD8B23CC807CE5ACF1C30EF7D9DD09B7576A6641729F140"
+    },
+    "ui/app.js": {
+      "bytes": 92785,
+      "sha256": "FA337DFFA623FDF3413C70BCFCD79F4C99037C6940C0312B870BE153B207C398"
+    },
+    "ui/region.js": {
+      "bytes": 8059,
+      "sha256": "D4B35A417B97100D7FD6B0D18EFFCC5D277E7C955BE10F8510A165D5BDD278F2"
+    },
+    "ui/route-state.js": {
+      "bytes": 6240,
+      "sha256": "39FEA5040EBB603541E5834872744D74A8CCD3EFC5AA8B3940429B823F267A95"
+    }
+  },
+  "tree_digest": {
+    "algorithm": "SHA-256 (uppercase hex) of the UTF-8 text formed by newline-joining the lines '<sha256>  <path>' for every path reported by `git ls-files --cached --others --exclude-standard`, excluding docs/spikes/009a-startup-model/ and tools/spikes/009a-startup-model/, sorted by path",
+    "file_count": 621,
+    "digest": "02A24F81A87F07F409663EE9884622E6F63CD7393489C60442213B861B3F098F"
+  }
+}

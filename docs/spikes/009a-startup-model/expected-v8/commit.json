@@ -1,0 +1,475 @@
+{
+    "schema":  8,
+    "timeUnit":  "ms",
+    "cases":  [
+                  {
+                      "id":  "COMBO-COMMIT-V8",
+                      "src":  "DR-5; START-03; OWN-04",
+                      "init":  {
+                                   "stage":  "D",
+                                   "route":  0,
+                                   "tracks":  1,
+                                   "mode":  "H6",
+                                   "fps":  30,
+                                   "sampleRate":  48000,
+                                   "admitAt":  0,
+                                   "held":  [
+                                                "dir"
+                                            ],
+                                   "pending":  [
+                                                   "pipe"
+                                               ],
+                                   "dReady":  true
+                               },
+                      "steps":  [
+                                    {
+                                        "in":  [
+                                                   10000,
+                                                   "videoConnected",
+                                                   0
+                                               ],
+                                        "want":  {
+                                                     "req":  [
+
+                                                             ],
+                                                     "flow":  [
+
+                                                              ],
+                                                     "content":  [
+
+                                                                 ],
+                                                     "terminal":  null,
+                                                     "admission":  "held",
+                                                     "held":  [
+                                                                  "dir"
+                                                              ],
+                                                     "pending":  [
+                                                                     "pipe"
+                                                                 ],
+                                                     "outstanding":  [
+                                                                         "dir",
+                                                                         "pipe"
+                                                                     ],
+                                                     "stopHeld":  [
+
+                                                                  ],
+                                                     "returns":  [
+
+                                                                 ],
+                                                     "okReply":  [
+
+                                                                 ],
+                                                     "committed":  false,
+                                                     "routeHeld":  [
+
+                                                                   ],
+                                                     "routePending":  [
+
+                                                                      ]
+                                                 }
+                                    },
+                                    {
+                                        "in":  [
+                                                   10000,
+                                                   "seed",
+                                                   0,
+                                                   10000,
+                                                   "S"
+                                               ],
+                                        "want":  {
+                                                     "req":  [
+
+                                                             ],
+                                                     "content":  [
+
+                                                                 ],
+                                                     "terminal":  null,
+                                                     "admission":  "held",
+                                                     "held":  [
+                                                                  "dir"
+                                                              ],
+                                                     "pending":  [
+                                                                     "pipe"
+                                                                 ],
+                                                     "outstanding":  [
+                                                                         "dir",
+                                                                         "pipe"
+                                                                     ],
+                                                     "stopHeld":  [
+
+                                                                  ],
+                                                     "returns":  [
+
+                                                                 ],
+                                                     "okReply":  [
+
+                                                                 ],
+                                                     "committed":  false,
+                                                     "routeHeld":  [
+
+                                                                   ],
+                                                     "routePending":  [
+
+                                                                      ]
+                                                 }
+                                    },
+                                    {
+                                        "in":  [
+                                                   10100,
+                                                   "fresh",
+                                                   0,
+                                                   10100,
+                                                   "F"
+                                               ],
+                                        "want":  {
+                                                     "req":  [
+                                                                 [
+                                                                     10100,
+                                                                     0,
+                                                                     0
+                                                                 ]
+                                                             ],
+                                                     "flow":  [
+                                                                  "video:first",
+                                                                  "audio:0:0"
+                                                              ],
+                                                     "content":  [
+                                                                     [
+                                                                         "video",
+                                                                         0,
+                                                                         4,
+                                                                         {
+                                                                             "const":  "F"
+                                                                         }
+                                                                     ]
+                                                                 ],
+                                                     "terminal":  null,
+                                                     "admission":  "held",
+                                                     "held":  [
+                                                                  "dir"
+                                                              ],
+                                                     "pending":  [
+                                                                     "pipe"
+                                                                 ],
+                                                     "outstanding":  [
+                                                                         "dir",
+                                                                         "pipe"
+                                                                     ],
+                                                     "stopHeld":  [
+
+                                                                  ],
+                                                     "returns":  [
+
+                                                                 ],
+                                                     "okReply":  [
+
+                                                                 ],
+                                                     "committed":  false,
+                                                     "routeHeld":  [
+
+                                                                   ],
+                                                     "routePending":  [
+
+                                                                      ]
+                                                 }
+                                    },
+                                    {
+                                        "in":  [
+                                                   10100,
+                                                   "audioConnected",
+                                                   0,
+                                                   0
+                                               ],
+                                        "want":  {
+                                                     "content":  [
+                                                                     [
+                                                                         "video",
+                                                                         0,
+                                                                         4,
+                                                                         {
+                                                                             "const":  "F"
+                                                                         }
+                                                                     ]
+                                                                 ],
+                                                     "terminal":  null,
+                                                     "admission":  "held",
+                                                     "held":  [
+                                                                  "dir"
+                                                              ],
+                                                     "pending":  [
+                                                                     "pipe"
+                                                                 ],
+                                                     "outstanding":  [
+                                                                         "dir",
+                                                                         "pipe"
+                                                                     ],
+                                                     "stopHeld":  [
+
+                                                                  ],
+                                                     "returns":  [
+
+                                                                 ],
+                                                     "okReply":  [
+
+                                                                 ],
+                                                     "committed":  false,
+                                                     "routeHeld":  [
+
+                                                                   ],
+                                                     "routePending":  [
+
+                                                                      ]
+                                                 }
+                                    },
+                                    {
+                                        "in":  [
+                                                   10100,
+                                                   "audioActivated",
+                                                   0,
+                                                   0
+                                               ],
+                                        "want":  {
+                                                     "content":  [
+                                                                     [
+                                                                         "video",
+                                                                         0,
+                                                                         4,
+                                                                         {
+                                                                             "const":  "F"
+                                                                         }
+                                                                     ],
+                                                                     [
+                                                                         "a0",
+                                                                         0,
+                                                                         4800,
+                                                                         {
+                                                                             "const":  0
+                                                                         }
+                                                                     ]
+                                                                 ],
+                                                     "terminal":  null,
+                                                     "admission":  "held",
+                                                     "held":  [
+                                                                  "dir"
+                                                              ],
+                                                     "pending":  [
+                                                                     "pipe"
+                                                                 ],
+                                                     "outstanding":  [
+                                                                         "dir",
+                                                                         "pipe"
+                                                                     ],
+                                                     "stopHeld":  [
+
+                                                                  ],
+                                                     "returns":  [
+
+                                                                 ],
+                                                     "okReply":  [
+
+                                                                 ],
+                                                     "committed":  false,
+                                                     "routeHeld":  [
+
+                                                                   ],
+                                                     "routePending":  [
+
+                                                                      ]
+                                                 }
+                                    },
+                                    {
+                                        "in":  [
+                                                   10101,
+                                                   "packet",
+                                                   "P",
+                                                   4752
+                                               ],
+                                        "want":  {
+                                                     "content":  [
+                                                                     [
+                                                                         "video",
+                                                                         0,
+                                                                         4,
+                                                                         {
+                                                                             "const":  "F"
+                                                                         }
+                                                                     ],
+                                                                     [
+                                                                         "a0",
+                                                                         0,
+                                                                         4800,
+                                                                         {
+                                                                             "const":  0
+                                                                         }
+                                                                     ],
+                                                                     [
+                                                                         "a0",
+                                                                         4800,
+                                                                         4848,
+                                                                         {
+                                                                             "rampFrom":  49
+                                                                         }
+                                                                     ]
+                                                                 ],
+                                                     "terminal":  null,
+                                                     "admission":  "held",
+                                                     "held":  [
+                                                                  "dir"
+                                                              ],
+                                                     "pending":  [
+                                                                     "pipe"
+                                                                 ],
+                                                     "outstanding":  [
+                                                                         "dir",
+                                                                         "pipe"
+                                                                     ],
+                                                     "stopHeld":  [
+
+                                                                  ],
+                                                     "returns":  [
+
+                                                                 ],
+                                                     "okReply":  [
+
+                                                                 ],
+                                                     "committed":  false,
+                                                     "routeHeld":  [
+
+                                                                   ],
+                                                     "routePending":  [
+
+                                                                      ]
+                                                 }
+                                    },
+                                    {
+                                        "in":  [
+                                                   10110,
+                                                   "commit"
+                                               ],
+                                        "want":  {
+                                                     "req": [ [ 10100, 0, 0 ] ],
+                                                     "flow":  [
+                                                                  "video:first",
+                                                                  "audio:0:0"
+                                                              ],
+                                                     "content":  [
+                                                                     [
+                                                                         "video",
+                                                                         0,
+                                                                         4,
+                                                                         {
+                                                                             "const":  "F"
+                                                                         }
+                                                                     ],
+                                                                     [
+                                                                         "a0",
+                                                                         0,
+                                                                         4800,
+                                                                         {
+                                                                             "const":  0
+                                                                         }
+                                                                     ],
+                                                                     [
+                                                                         "a0",
+                                                                         4800,
+                                                                         4848,
+                                                                         {
+                                                                             "rampFrom":  49
+                                                                         }
+                                                                     ]
+                                                                 ],
+                                                     "terminal":  null,
+                                                     "admission":  "free",
+                                                     "held":  [
+
+                                                              ],
+                                                     "pending":  [
+
+                                                                 ],
+                                                     "outstanding":  [
+
+                                                                     ],
+                                                     "stopHeld":  [
+
+                                                                  ],
+                                                     "returns":  [
+
+                                                                 ],
+                                                     "okReply": [ [ 10110, [ "r0" ] ] ],
+                                                     "committed":  true,
+                                                     "routeHeld":  [
+                                                                       "dir"
+                                                                   ],
+                                                     "routePending":  [
+                                                                          "pipe"
+                                                                      ]
+                                                 }
+                                    },
+                                    {
+                                        "in":  [
+                                                   10111,
+                                                   "advance"
+                                               ],
+                                        "want":  {
+                                                     "req": [ [ 10100, 0, 0 ] ],
+                                                     "flow":  [
+                                                                  "video:first",
+                                                                  "audio:0:0"
+                                                              ],
+                                                     "content":  [
+                                                                     [
+                                                                         "video",
+                                                                         0,
+                                                                         4,
+                                                                         {
+                                                                             "const":  "F"
+                                                                         }
+                                                                     ],
+                                                                     [
+                                                                         "a0",
+                                                                         0,
+                                                                         4800,
+                                                                         {
+                                                                             "const":  0
+                                                                         }
+                                                                     ],
+                                                                     [
+                                                                         "a0",
+                                                                         4800,
+                                                                         4848,
+                                                                         {
+                                                                             "rampFrom":  49
+                                                                         }
+                                                                     ]
+                                                                 ],
+                                                     "terminal":  null,
+                                                     "admission":  "free",
+                                                     "held":  [
+
+                                                              ],
+                                                     "pending":  [
+
+                                                                 ],
+                                                     "outstanding":  [
+
+                                                                     ],
+                                                     "stopHeld":  [
+
+                                                                  ],
+                                                     "returns":  [
+
+                                                                 ],
+                                                     "okReply": [ [ 10110, [ "r0" ] ] ],
+                                                     "committed":  true,
+                                                     "routeHeld":  [
+                                                                       "dir"
+                                                                   ],
+                                                     "routePending":  [
+                                                                          "pipe"
+                                                                      ]
+                                                 }
+                                    }
+                                ]
+                  }
+              ]
+}

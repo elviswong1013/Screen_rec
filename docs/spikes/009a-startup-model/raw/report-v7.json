@@ -1,0 +1,530 @@
+{
+  "schema": 1,
+  "check": "009a-startup-model",
+  "expected": [
+    "docs/spikes/009a-startup-model/expected-v4/observations.json",
+    "docs/spikes/009a-startup-model/expected-v6/cancel.json",
+    "docs/spikes/009a-startup-model/expected-v7/fail.json"
+  ],
+  "ok": true,
+  "cases": [
+    {
+      "id": "MODE-H6",
+      "ok": true,
+      "steps": [
+        {
+          "step": 0,
+          "in": [
+            10000,
+            "videoConnected",
+            0
+          ],
+          "ok": true
+        },
+        {
+          "step": 1,
+          "in": [
+            15000,
+            "advance"
+          ],
+          "ok": true
+        },
+        {
+          "step": 2,
+          "in": [
+            16000,
+            "fresh",
+            0,
+            16000,
+            "F"
+          ],
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "MODE-NAIVE",
+      "ok": true,
+      "steps": [
+        {
+          "step": 0,
+          "in": [
+            10000,
+            "videoConnected",
+            0
+          ],
+          "ok": true
+        },
+        {
+          "step": 1,
+          "in": [
+            15000,
+            "advance"
+          ],
+          "ok": true
+        },
+        {
+          "step": 2,
+          "in": [
+            16000,
+            "fresh",
+            0,
+            16000,
+            "F"
+          ],
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "RETURN-LATE",
+      "ok": true,
+      "steps": [
+        {
+          "step": 0,
+          "in": [
+            10000,
+            "fail",
+            0,
+            "E_START_FAILED"
+          ],
+          "ok": true
+        },
+        {
+          "step": 1,
+          "in": [
+            11999,
+            "advance"
+          ],
+          "ok": true
+        },
+        {
+          "step": 2,
+          "in": [
+            12000,
+            "advance"
+          ],
+          "ok": true
+        },
+        {
+          "step": 3,
+          "in": [
+            12001,
+            "releaseProof",
+            "dir"
+          ],
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "RETURN-EARLY",
+      "ok": true,
+      "steps": [
+        {
+          "step": 0,
+          "in": [
+            10000,
+            "fail",
+            0,
+            "E_START_FAILED"
+          ],
+          "ok": true
+        },
+        {
+          "step": 1,
+          "in": [
+            11999,
+            "releaseProof",
+            "dir"
+          ],
+          "ok": true
+        },
+        {
+          "step": 2,
+          "in": [
+            12000,
+            "advance"
+          ],
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "MEDIA-DROP",
+      "ok": true,
+      "steps": [
+        {
+          "step": 0,
+          "in": [
+            10000,
+            "videoConnected",
+            0
+          ],
+          "ok": true
+        },
+        {
+          "step": 1,
+          "in": [
+            10000,
+            "seed",
+            0,
+            10000,
+            "S"
+          ],
+          "ok": true
+        },
+        {
+          "step": 2,
+          "in": [
+            10100,
+            "fresh",
+            0,
+            10100,
+            "F"
+          ],
+          "ok": true
+        },
+        {
+          "step": 3,
+          "in": [
+            10100,
+            "audioConnected",
+            0,
+            0
+          ],
+          "ok": true
+        },
+        {
+          "step": 4,
+          "in": [
+            10100,
+            "audioActivated",
+            0,
+            0
+          ],
+          "ok": true
+        },
+        {
+          "step": 5,
+          "in": [
+            10101,
+            "packet",
+            "P",
+            4704
+          ],
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "MEDIA-TRIM",
+      "ok": true,
+      "steps": [
+        {
+          "step": 0,
+          "in": [
+            10000,
+            "videoConnected",
+            0
+          ],
+          "ok": true
+        },
+        {
+          "step": 1,
+          "in": [
+            10000,
+            "seed",
+            0,
+            10000,
+            "S"
+          ],
+          "ok": true
+        },
+        {
+          "step": 2,
+          "in": [
+            10100,
+            "fresh",
+            0,
+            10100,
+            "F"
+          ],
+          "ok": true
+        },
+        {
+          "step": 3,
+          "in": [
+            10100,
+            "audioConnected",
+            0,
+            0
+          ],
+          "ok": true
+        },
+        {
+          "step": 4,
+          "in": [
+            10100,
+            "audioActivated",
+            0,
+            0
+          ],
+          "ok": true
+        },
+        {
+          "step": 5,
+          "in": [
+            10101,
+            "packet",
+            "P",
+            4752
+          ],
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "COMBO-CANCEL-V6",
+      "ok": true,
+      "steps": [
+        {
+          "step": 0,
+          "in": [
+            10000,
+            "videoConnected",
+            0
+          ],
+          "ok": true
+        },
+        {
+          "step": 1,
+          "in": [
+            10000,
+            "seed",
+            0,
+            10000,
+            "S"
+          ],
+          "ok": true
+        },
+        {
+          "step": 2,
+          "in": [
+            10100,
+            "fresh",
+            0,
+            10100,
+            "F"
+          ],
+          "ok": true
+        },
+        {
+          "step": 3,
+          "in": [
+            10100,
+            "audioConnected",
+            0,
+            0
+          ],
+          "ok": true
+        },
+        {
+          "step": 4,
+          "in": [
+            10100,
+            "audioActivated",
+            0,
+            0
+          ],
+          "ok": true
+        },
+        {
+          "step": 5,
+          "in": [
+            10101,
+            "packet",
+            "P",
+            4752
+          ],
+          "ok": true
+        },
+        {
+          "step": 6,
+          "in": [
+            10105,
+            "cancel"
+          ],
+          "ok": true
+        },
+        {
+          "step": 7,
+          "in": [
+            10200,
+            "acquired",
+            "pipe"
+          ],
+          "ok": true
+        },
+        {
+          "step": 8,
+          "in": [
+            10201,
+            "packet",
+            "LATE",
+            4848
+          ],
+          "ok": true
+        },
+        {
+          "step": 9,
+          "in": [
+            10202,
+            "releaseProof",
+            "dir"
+          ],
+          "ok": true
+        },
+        {
+          "step": 10,
+          "in": [
+            10203,
+            "releaseProof",
+            "pipe"
+          ],
+          "ok": true
+        },
+        {
+          "step": 11,
+          "in": [
+            10204,
+            "advance"
+          ],
+          "ok": true
+        }
+      ]
+    },
+    {
+      "id": "COMBO-FAIL-V7",
+      "ok": true,
+      "steps": [
+        {
+          "step": 0,
+          "in": [
+            10000,
+            "videoConnected",
+            0
+          ],
+          "ok": true
+        },
+        {
+          "step": 1,
+          "in": [
+            10000,
+            "seed",
+            0,
+            10000,
+            "S"
+          ],
+          "ok": true
+        },
+        {
+          "step": 2,
+          "in": [
+            10100,
+            "fresh",
+            0,
+            10100,
+            "F"
+          ],
+          "ok": true
+        },
+        {
+          "step": 3,
+          "in": [
+            10100,
+            "audioConnected",
+            0,
+            0
+          ],
+          "ok": true
+        },
+        {
+          "step": 4,
+          "in": [
+            10100,
+            "audioActivated",
+            0,
+            0
+          ],
+          "ok": true
+        },
+        {
+          "step": 5,
+          "in": [
+            10101,
+            "packet",
+            "P",
+            4752
+          ],
+          "ok": true
+        },
+        {
+          "step": 6,
+          "in": [
+            10105,
+            "fail",
+            0,
+            "E_START_FAILED"
+          ],
+          "ok": true
+        },
+        {
+          "step": 7,
+          "in": [
+            10200,
+            "acquired",
+            "pipe"
+          ],
+          "ok": true
+        },
+        {
+          "step": 8,
+          "in": [
+            10201,
+            "packet",
+            "LATE",
+            4848
+          ],
+          "ok": true
+        },
+        {
+          "step": 9,
+          "in": [
+            10202,
+            "releaseProof",
+            "dir"
+          ],
+          "ok": true
+        },
+        {
+          "step": 10,
+          "in": [
+            10203,
+            "releaseProof",
+            "pipe"
+          ],
+          "ok": true
+        },
+        {
+          "step": 11,
+          "in": [
+            10204,
+            "advance"
+          ],
+          "ok": true
+        }
+      ]
+    }
+  ]
+}

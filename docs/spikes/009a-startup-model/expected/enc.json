@@ -1,0 +1,114 @@
+{
+  "schema": 1,
+  "note": "Encoder-selection expectations from conv§6, DR-4, NR-P0-4 and X10-X12. The table is checked exhaustively over 24 outcome combinations x 4 phase setups (first matching row wins). 'OK' means progress with terminal=null; ERR-07 must carry the ascending routes of the tuple being probed; 'INVALID' means the probe call is refused and state is unchanged.",
+  "phases": {
+    "ge":  {"mode":"explicit","name":"x","requests":[[0,"A"]], "setup":[]},
+    "ga":  {"mode":"auto","chain":["a","b"],"requests":[[0,"A"]], "setup":[]},
+    "gal": {"mode":"auto","chain":["a"],"requests":[[0,"A"]], "setup":[]},
+    "ex":  {"mode":"explicit","name":"x","requests":[[0,"A"]], "setup":[{"exit":"zero"}]}
+  },
+  "tuples": {
+    "A": {"w":1920,"h":1080,"fps":30,"bitrate":6000000,"gop":60,"container":"mkv"},
+    "B": {"w":1920,"h":1080,"fps":60,"bitrate":6000000,"gop":120,"container":"mkv"}
+  },
+  "table": [
+    {"when":{"tool_missing":true},"expect":{"ge":"ERR-09","ga":"ERR-09","gal":"ERR-09","ex":"ERR-09"},"src":["DR-4"]},
+    {"when":{"tool_missing":false,"timeout":true},"expect":{"ge":"ERR-08","ga":"ERR-08","gal":"ERR-08","ex":"ERR-08"},"src":["conv§6.3"]},
+    {"when":{"tool_missing":false,"timeout":false,"io":true},"expect":{"ge":"ERR-09","ga":"ERR-09","gal":"ERR-09","ex":"ERR-09"},"src":["DR-4"]},
+    {"when":{"tool_missing":false,"timeout":false,"io":false,"exit":"zero"},"expect":{"ge":"OK","ga":"OK","gal":"OK","ex":"OK"},"src":["conv§6.2"]},
+    {"when":{"tool_missing":false,"timeout":false,"io":false,"exit":"nonzero"},"expect":{"ge":"ERR-06","ga":"OK","gal":"ERR-06","ex":"ERR-07"},"src":["conv§6.3"]},
+    {"when":{"tool_missing":false,"timeout":false,"io":false,"exit":null},"expect":{"ge":"INVALID","ga":"INVALID","gal":"INVALID","ex":"INVALID"},"src":["DR-4"]}
+  ],
+  "domain": {
+    "normative": "Location failure precedes launch (no process facts). For a started process the arbiter first checks the registered deadline: global or local timeout is not a process exit. Before deadline: required host I/O error wins even if exit is also observed. Otherwise use typed exit; no exit and no other fact means no completed observation.",
+    "notNormative": "Impossible mixtures of location failure and process facts, or no completed observation passed as an outcome, may be rejected by the fixture adapter; do not claim these as verified product errors. Empty request (E10) and invalid payload (E14) are adapter checks only. H8 selected is a contrast hypothesis.",
+    "cleanup": "In E4/E5 each successive supplied outcome presupposes confirmed cleanup of the previous failed candidate and a fresh registration before the deadline. Check this gate separately using ENC-WAIT and ENC-GLOBAL. Cleanup diagnostics do not override an established result."
+  },
+  "gateCases": [
+    {"id":"ENC-WAIT","src":"V4:344; conv§6.2","given":"Auto [a,b], a generic nonzero at 1000ms, cleanup not confirmed, absolute global 75000ms, C starts at 0","events":["tick@1500","cleanupConfirmed(a)@2000"],"expect":["no launch of b at 1500","generic b launched exactly once after confirmation; no EXACT yet"]},
+    {"id":"ENC-GLOBAL","src":"V4:344,441,443","given":"as ENC-WAIT but admission at 0, C starts at 50000ms, a exits nonzero at 74000ms","events":["cleanupConfirmed(a)@75000"],"expect":["E_START_TIMEOUT, None; no launch of b"]},
+    {"id":"ENC-TOTAL","src":"PH-04, DR-1","given":"C starts at 1000ms, global deadline 75000ms; no single probe reached 8s, prior candidate cleanup pending","events":["cleanupConfirmed@49000"],"expect":["E_ENCODER_PROBE_TIMEOUT, None; no successor launch"]},
+    {"id":"ENC-RATE","src":"conv§6.1, X10","given":"selected x; routes 0/1 differ only in effective bitrate 6M/12M; route 2 equals route 0","events":["first EXACT exits zero","second EXACT exits nonzero"],"expect":["first probe for routes [0,2]","second for [1]","ERR-07 [1]; no further probe"]}
+  ],
+  "scenarios": [
+    {"id":"E1","src":["X12","NR-P0-4"],"cfg":{"mode":"explicit","name":"h264_nvenc","requests":[[0,"A"]]},
+     "start":{"terminal":null,"done":false,"selected":null,"next":{"phase":"generic","candidate":"h264_nvenc","routes":null}},
+     "steps":[{"outcome":{"exit":"nonzero"},"out":{"terminal":{"code":"E_ENCODER_SELECTION_UNAVAILABLE","route_indexes":null},"done":true,"next":null}}]},
+
+    {"id":"E2","src":["X11","DR-4"],"cfg":{"mode":"auto","requests":[[0,"A"],[1,"A"]]},
+     "start":{"next":{"phase":"generic","candidate":"h264_nvenc","routes":null}},
+     "steps":[
+       {"outcome":{"exit":"zero"},"out":{"terminal":null,"selected":"h264_nvenc","done":false,"next":{"phase":"exact","candidate":null,"routes":[0,1]}}},
+       {"outcome":{"exit":"nonzero"},"out":{"terminal":{"code":"E_ENCODER_PARAMETERS_REFUSED","route_indexes":[0,1]},"done":true}}]},
+
+    {"id":"E3","src":["conv§6.1"],"cfg":{"mode":"explicit","name":"x","requests":[[0,"A"],[1,"B"]]},
+     "start":{"next":{"phase":"generic","candidate":"x","routes":null}},
+     "steps":[
+       {"outcome":{"exit":"zero"},"out":{"next":{"phase":"exact","candidate":null,"routes":[0]}}},
+       {"outcome":{"exit":"zero"},"out":{"next":{"phase":"exact","candidate":null,"routes":[1]}}},
+       {"outcome":{"exit":"nonzero"},"out":{"terminal":{"code":"E_ENCODER_PARAMETERS_REFUSED","route_indexes":[1]},"done":true}}]},
+
+    {"id":"E4","src":["conv§6.2"],"cfg":{"mode":"auto","requests":[[0,"A"]]},
+     "steps":[
+       {"outcome":{"exit":"nonzero"},"out":{"next":{"phase":"generic","candidate":"h264_qsv","routes":null},"terminal":null}},
+       {"outcome":{"exit":"nonzero"},"out":{"next":{"phase":"generic","candidate":"h264_amf","routes":null},"terminal":null}},
+       {"outcome":{"exit":"nonzero"},"out":{"next":{"phase":"generic","candidate":"h264_mf","routes":null},"terminal":null}},
+       {"outcome":{"exit":"nonzero"},"out":{"terminal":{"code":"E_ENCODER_SELECTION_UNAVAILABLE","route_indexes":null},"done":true}}]},
+
+    {"id":"E5","src":["conv§6.2"],"cfg":{"mode":"auto","requests":[[0,"A"]]},
+     "steps":[
+       {"outcome":{"exit":"nonzero"},"out":{"next":{"phase":"generic","candidate":"h264_qsv","routes":null}}},
+       {"outcome":{"exit":"zero"},"out":{"selected":"h264_qsv","next":{"phase":"exact","candidate":null,"routes":[0]},"terminal":null}}]},
+
+    {"id":"E6","src":["DR-4","DR-10"],"cfg":{"mode":"explicit","name":"x","requests":[[0,"A"]]},
+     "steps":[
+       {"outcome":{"exit":"zero"}},
+       {"outcome":{"exit":"nonzero","io":true},"out":{"terminal":{"code":"E_ENCODER_LAUNCH_IO","route_indexes":null},"done":true}}]},
+
+    {"id":"E7","src":["DR-4"],"cfg":{"mode":"explicit","name":"x","requests":[[0,"A"]]},
+     "steps":[
+       {"outcome":{"exit":"zero"}},
+       {"outcome":{"exit":"nonzero","cleanup_error":true},"out":{"terminal":{"code":"E_ENCODER_PARAMETERS_REFUSED","route_indexes":[0]},"cleanup_error":true,"done":true}}]},
+
+    {"id":"E8","src":["H8","conv§6.2"],"cfg":{"mode":"auto","cache":"h264_qsv","cachePolicy":"order_only","requests":[[0,"A"]]},
+     "start":{"next":{"phase":"generic","candidate":"h264_qsv","routes":null}},
+     "steps":[{"outcome":{"exit":"nonzero"},"out":{"next":{"phase":"generic","candidate":"h264_nvenc","routes":null},"terminal":null}}]},
+
+    {"id":"E8b","src":["H8"],"cfg":{"mode":"auto","cache":"h264_qsv","cachePolicy":"selected","requests":[[0,"A"]]},
+     "start":{"selected":"h264_qsv","next":{"phase":"exact","candidate":null,"routes":[0]}},
+     "steps":[{"outcome":{"exit":"nonzero"},"out":{"terminal":{"code":"E_ENCODER_PARAMETERS_REFUSED","route_indexes":[0]},"done":true}}]},
+
+    {"id":"E9","src":["DR-4"],"cfg":{"mode":"explicit","name":"x","requests":[[0,"A"]]},
+     "steps":[{"outcome":{"tool_missing":true},"out":{"terminal":{"code":"E_ENCODER_LAUNCH_IO","route_indexes":null},"done":true}}]},
+
+    {"id":"E10","src":["conv§6.2"],"cfg":{"mode":"explicit","name":"x","requests":[]},
+     "steps":[{"outcome":{"exit":"zero"},"out":{"terminal":null,"done":true,"next":null,"selected":"x"}}]},
+
+    {"id":"E11a","src":["X10","DR-4"],"cfg":{"mode":"explicit","name":"x","requests":[[0,"A"],[1,"B"],[2,"A"]]},
+     "steps":[
+       {"outcome":{"exit":"zero"},"out":{"next":{"phase":"exact","candidate":null,"routes":[0,2]}}},
+       {"outcome":{"exit":"zero"},"out":{"next":{"phase":"exact","candidate":null,"routes":[1]}}},
+       {"outcome":{"exit":"nonzero"},"out":{"terminal":{"code":"E_ENCODER_PARAMETERS_REFUSED","route_indexes":[1]},"done":true}}]},
+
+    {"id":"E11b","src":["X10","DR-4"],"cfg":{"mode":"explicit","name":"x","requests":[[0,"A"],[1,"B"],[2,"A"]]},
+     "steps":[
+       {"outcome":{"exit":"zero"}},
+       {"outcome":{"exit":"nonzero"},"out":{"terminal":{"code":"E_ENCODER_PARAMETERS_REFUSED","route_indexes":[0,2]},"done":true}}]},
+
+    {"id":"E12","src":["conv§6.3"],"cfg":{"mode":"explicit","name":"x","requests":[[0,"A"]]},
+     "steps":[
+       {"outcome":{"exit":"zero"}},
+       {"outcome":{"timeout":true},"out":{"terminal":{"code":"E_ENCODER_PROBE_TIMEOUT","route_indexes":null},"done":true}}]},
+
+    {"id":"E13","src":["DR-4"],"cfg":{"mode":"explicit","name":"x","requests":[[0,"A"]]},
+     "steps":[
+       {"outcome":{"exit":"zero"}},
+       {"outcome":{"exit":"zero","io":true},"out":{"terminal":{"code":"E_ENCODER_LAUNCH_IO","route_indexes":null},"done":true}}]},
+
+    {"id":"E14","src":["DR-4"],"cfg":{"mode":"explicit","name":"x","requests":[[0,"A"]]},
+     "steps":[{"outcome":{"exit":null},"out":{"invalid":true,"terminal":null,"done":false,"next":{"phase":"generic","candidate":"x","routes":null}}}]}
+  ],
+  "openDecisions": [
+    {"id":"H8","cells":["E8","E8b"],"question":"进程级编码器缓存读作『仅排序提示』（E8：仍做通用初始化，失败后可换候选）还是『已选定』（E8b：跳过通用初始化，EXACT 被拒即 ERR-07）。两种读法对同一输入给出不同终局，模型只呈现差别。"}
+  ]
+}

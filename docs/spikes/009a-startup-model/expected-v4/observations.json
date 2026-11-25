@@ -1,0 +1,35 @@
+{
+  "schema":4,"timeUnit":"ms","cases":[
+    {"id":"MODE-H6","src":"DR-5; PH-05","init":{"stage":"D","route":0,"tracks":1,"mode":"H6","admitAt":0,"fps":30},"steps":[
+      {"in":[10000,"videoConnected",0],"want":{"req":[],"flow":[],"terminal":null}},
+      {"in":[15000,"advance"],"want":{"req":[],"flow":[],"terminal":null}},
+      {"in":[16000,"fresh",0,16000,"F"],"want":{"req":[[16000,0,0]],"flow":["video:first","audio:0:0"],"terminal":null}}]},
+    {"id":"MODE-NAIVE","src":"DR-5 contrast; PH-05","init":{"stage":"D","route":0,"tracks":1,"mode":"naive","admitAt":0,"fps":30},"steps":[
+      {"in":[10000,"videoConnected",0],"want":{"req":[[10000,0,0]],"flow":["audio:0:0"],"terminal":null}},
+      {"in":[15000,"advance"],"want":{"req":[[10000,0,0]],"flow":["audio:0:0"],"terminal":["E_START_FAILED",[0],"ph05"]}},
+      {"in":[16000,"fresh",0,16000,"F"],"want":{"req":[[10000,0,0]],"flow":["audio:0:0"],"terminal":["E_START_FAILED",[0],"ph05"]}}]},
+    {"id":"RETURN-LATE","src":"OWN-04; PH-06","init":{"stage":"D","held":["dir"],"pending":[],"admitAt":0},"steps":[
+      {"in":[10000,"fail",0,"E_START_FAILED"],"want":{"returns":[],"admission":"held"}},
+      {"in":[11999,"advance"],"want":{"returns":[],"admission":"held"}},
+      {"in":[12000,"advance"],"want":{"returns":[[12000,"E_START_FAILED",[0],true]],"admission":"held"}},
+      {"in":[12001,"releaseProof","dir"],"want":{"returns":[[12000,"E_START_FAILED",[0],true]],"admission":"free"}}]},
+    {"id":"RETURN-EARLY","src":"OWN-04; PH-06","init":{"stage":"D","held":["dir"],"pending":[],"admitAt":0},"steps":[
+      {"in":[10000,"fail",0,"E_START_FAILED"],"want":{"returns":[],"admission":"held"}},
+      {"in":[11999,"releaseProof","dir"],"want":{"returns":[[11999,"E_START_FAILED",[0],false]],"admission":"free"}},
+      {"in":[12000,"advance"],"want":{"returns":[[11999,"E_START_FAILED",[0],false]],"admission":"free"}}]},
+    {"id":"MEDIA-DROP","src":"conv§7; 001 REQ-18/25","init":{"stage":"D","route":0,"tracks":1,"mode":"H6","fps":30,"sampleRate":48000,"admitAt":0},"steps":[
+      {"in":[10000,"videoConnected",0],"want":{"req":[],"content":[]}},
+      {"in":[10000,"seed",0,10000,"S"],"want":{"req":[],"content":[]}},
+      {"in":[10100,"fresh",0,10100,"F"],"want":{"req":[[10100,0,0]],"flow":["video:first","audio:0:0"],"content":[["video",0,4,{"const":"F"}]]}},
+      {"in":[10100,"audioConnected",0,0]},
+      {"in":[10100,"audioActivated",0,0],"want":{"content":[["video",0,4,{"const":"F"}],["a0",0,4800,{"const":0}]]}},
+      {"in":[10101,"packet","P",4704],"want":{"content":[["video",0,4,{"const":"F"}],["a0",0,4800,{"const":0}]]}}]},
+    {"id":"MEDIA-TRIM","src":"conv§7; 001 REQ-18/25","init":{"stage":"D","route":0,"tracks":1,"mode":"H6","fps":30,"sampleRate":48000,"admitAt":0},"steps":[
+      {"in":[10000,"videoConnected",0],"want":{"req":[],"content":[]}},
+      {"in":[10000,"seed",0,10000,"S"],"want":{"req":[],"content":[]}},
+      {"in":[10100,"fresh",0,10100,"F"],"want":{"req":[[10100,0,0]],"flow":["video:first","audio:0:0"],"content":[["video",0,4,{"const":"F"}]]}},
+      {"in":[10100,"audioConnected",0,0]},
+      {"in":[10100,"audioActivated",0,0],"want":{"content":[["video",0,4,{"const":"F"}],["a0",0,4800,{"const":0}]]}},
+      {"in":[10101,"packet","P",4752],"want":{"content":[["video",0,4,{"const":"F"}],["a0",0,4800,{"const":0}],["a0",4800,4848,{"rampFrom":49}]]}}]}
+  ]
+}

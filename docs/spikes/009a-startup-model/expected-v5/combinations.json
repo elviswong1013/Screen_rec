@@ -1,0 +1,1198 @@
+{
+    "schema":  5,
+    "timeUnit":  "ms",
+    "cases":  [
+                  {
+                      "id":  "COMBO-CANCEL",
+                      "src":  "DR-5; START-05; OWN-01/04; conv§7",
+                      "init":  {
+                                   "stage":  "D",
+                                   "route":  0,
+                                   "tracks":  1,
+                                   "mode":  "H6",
+                                   "fps":  30,
+                                   "sampleRate":  48000,
+                                   "admitAt":  0,
+                                   "held":  [
+                                                "dir"
+                                            ],
+                                   "pending":  [
+                                                   "pipe"
+                                               ]
+                               },
+                      "steps":  [
+                                    {
+                                        "in":  [
+                                                   10000,
+                                                   "videoConnected",
+                                                   0
+                                               ],
+                                        "want":  {
+                                                     "req":  [
+
+                                                             ],
+                                                     "flow":  [
+
+                                                              ],
+                                                     "content":  [
+
+                                                                 ],
+                                                     "terminal":  null,
+                                                     "outstanding":  [
+                                                                         "dir",
+                                                                         "pipe"
+                                                                     ],
+                                                     "stopHeld":  [
+
+                                                                  ],
+                                                     "returns":  [
+
+                                                                 ],
+                                                     "held":  [
+                                                                  "dir"
+                                                              ],
+                                                     "pending":  [
+                                                                     "pipe"
+                                                                 ],
+                                                     "admission":  "held"
+                                                 }
+                                    },
+                                    {
+                                        "in":  [
+                                                   10000,
+                                                   "seed",
+                                                   0,
+                                                   10000,
+                                                   "S"
+                                               ],
+                                        "want":  {
+                                                     "req":  [
+
+                                                             ],
+                                                     "content":  [
+
+                                                                 ],
+                                                     "terminal":  null,
+                                                     "outstanding":  [
+                                                                         "dir",
+                                                                         "pipe"
+                                                                     ],
+                                                     "stopHeld":  [
+
+                                                                  ],
+                                                     "returns":  [
+
+                                                                 ],
+                                                     "held":  [
+                                                                  "dir"
+                                                              ],
+                                                     "pending":  [
+                                                                     "pipe"
+                                                                 ],
+                                                     "admission":  "held"
+                                                 }
+                                    },
+                                    {
+                                        "in":  [
+                                                   10100,
+                                                   "fresh",
+                                                   0,
+                                                   10100,
+                                                   "F"
+                                               ],
+                                        "want":  {
+                                                     "req":  [
+                                                                 [
+                                                                     10100,
+                                                                     0,
+                                                                     0
+                                                                 ]
+                                                             ],
+                                                     "flow":  [
+                                                                  "video:first",
+                                                                  "audio:0:0"
+                                                              ],
+                                                     "content":  [
+                                                                     [
+                                                                         "video",
+                                                                         0,
+                                                                         4,
+                                                                         {
+                                                                             "const":  "F"
+                                                                         }
+                                                                     ]
+                                                                 ],
+                                                     "terminal":  null,
+                                                     "outstanding":  [
+                                                                         "dir",
+                                                                         "pipe"
+                                                                     ],
+                                                     "stopHeld":  [
+
+                                                                  ],
+                                                     "returns":  [
+
+                                                                 ],
+                                                     "held":  [
+                                                                  "dir"
+                                                              ],
+                                                     "pending":  [
+                                                                     "pipe"
+                                                                 ],
+                                                     "admission":  "held"
+                                                 }
+                                    },
+                                    {
+                                        "in":  [
+                                                   10100,
+                                                   "audioConnected",
+                                                   0,
+                                                   0
+                                               ],
+                                        "want":  {
+                                                     "content":  [
+                                                                     [
+                                                                         "video",
+                                                                         0,
+                                                                         4,
+                                                                         {
+                                                                             "const":  "F"
+                                                                         }
+                                                                     ]
+                                                                 ],
+                                                     "terminal":  null,
+                                                     "outstanding":  [
+                                                                         "dir",
+                                                                         "pipe"
+                                                                     ],
+                                                     "stopHeld":  [
+
+                                                                  ],
+                                                     "returns":  [
+
+                                                                 ],
+                                                     "held":  [
+                                                                  "dir"
+                                                              ],
+                                                     "pending":  [
+                                                                     "pipe"
+                                                                 ],
+                                                     "admission":  "held"
+                                                 }
+                                    },
+                                    {
+                                        "in":  [
+                                                   10100,
+                                                   "audioActivated",
+                                                   0,
+                                                   0
+                                               ],
+                                        "want":  {
+                                                     "content":  [
+                                                                     [
+                                                                         "video",
+                                                                         0,
+                                                                         4,
+                                                                         {
+                                                                             "const":  "F"
+                                                                         }
+                                                                     ],
+                                                                     [
+                                                                         "a0",
+                                                                         0,
+                                                                         4800,
+                                                                         {
+                                                                             "const":  0
+                                                                         }
+                                                                     ]
+                                                                 ],
+                                                     "terminal":  null,
+                                                     "outstanding":  [
+                                                                         "dir",
+                                                                         "pipe"
+                                                                     ],
+                                                     "stopHeld":  [
+
+                                                                  ],
+                                                     "returns":  [
+
+                                                                 ],
+                                                     "held":  [
+                                                                  "dir"
+                                                              ],
+                                                     "pending":  [
+                                                                     "pipe"
+                                                                 ],
+                                                     "admission":  "held"
+                                                 }
+                                    },
+                                    {
+                                        "in":  [
+                                                   10101,
+                                                   "packet",
+                                                   "P",
+                                                   4752
+                                               ],
+                                        "want":  {
+                                                     "content":  [
+                                                                     [
+                                                                         "video",
+                                                                         0,
+                                                                         4,
+                                                                         {
+                                                                             "const":  "F"
+                                                                         }
+                                                                     ],
+                                                                     [
+                                                                         "a0",
+                                                                         0,
+                                                                         4800,
+                                                                         {
+                                                                             "const":  0
+                                                                         }
+                                                                     ],
+                                                                     [
+                                                                         "a0",
+                                                                         4800,
+                                                                         4848,
+                                                                         {
+                                                                             "rampFrom":  49
+                                                                         }
+                                                                     ]
+                                                                 ],
+                                                     "terminal":  null,
+                                                     "outstanding":  [
+                                                                         "dir",
+                                                                         "pipe"
+                                                                     ],
+                                                     "stopHeld":  [
+
+                                                                  ],
+                                                     "returns":  [
+
+                                                                 ],
+                                                     "held":  [
+                                                                  "dir"
+                                                              ],
+                                                     "pending":  [
+                                                                     "pipe"
+                                                                 ],
+                                                     "admission":  "held"
+                                                 }
+                                    },
+                                    {
+                                        "in":  [
+                                                   10105,
+                                                   "cancel"
+                                               ],
+                                        "want":  {
+                                                     "terminal":  [
+                                                                      "E_START_CANCELLED",
+                                                                      null,
+                                                                      "event"
+                                                                  ],
+                                                     "stopHeld":  [
+                                                                      [
+                                                                          10105,
+                                                                          "dir"
+                                                                      ]
+                                                                  ],
+                                                     "outstanding":  [
+                                                                         "dir",
+                                                                         "pipe"
+                                                                     ],
+                                                     "returns":  [
+
+                                                                 ],
+                                                     "held":  [
+                                                                  "dir"
+                                                              ],
+                                                     "pending":  [
+                                                                     "pipe"
+                                                                 ],
+                                                     "admission":  "held"
+                                                 }
+                                    },
+                                    {
+                                        "in":  [
+                                                   10200,
+                                                   "acquired",
+                                                   "pipe"
+                                               ],
+                                        "want":  {
+                                                     "stopHeld":  [
+                                                                      [
+                                                                          10105,
+                                                                          "dir"
+                                                                      ],
+                                                                      [
+                                                                          10200,
+                                                                          "pipe"
+                                                                      ]
+                                                                  ],
+                                                     "outstanding":  [
+                                                                         "dir",
+                                                                         "pipe"
+                                                                     ],
+                                                     "terminal":  [
+                                                                      "E_START_CANCELLED",
+                                                                      null,
+                                                                      "event"
+                                                                  ],
+                                                     "returns":  [
+
+                                                                 ],
+                                                     "held":  [
+                                                                  "dir",
+                                                                  "pipe"
+                                                              ],
+                                                     "pending":  [
+
+                                                                 ],
+                                                     "admission":  "held"
+                                                 }
+                                    },
+                                    {
+                                        "in":  [
+                                                   10201,
+                                                   "packet",
+                                                   "LATE",
+                                                   4848
+                                               ],
+                                        "want":  {
+                                                     "terminal":  [
+                                                                      "E_START_CANCELLED",
+                                                                      null,
+                                                                      "event"
+                                                                  ],
+                                                     "req":  [
+                                                                 [
+                                                                     10100,
+                                                                     0,
+                                                                     0
+                                                                 ]
+                                                             ],
+                                                     "flow":  [
+                                                                  "video:first",
+                                                                  "audio:0:0"
+                                                              ],
+                                                     "content":  [
+                                                                     [
+                                                                         "video",
+                                                                         0,
+                                                                         4,
+                                                                         {
+                                                                             "const":  "F"
+                                                                         }
+                                                                     ],
+                                                                     [
+                                                                         "a0",
+                                                                         0,
+                                                                         4800,
+                                                                         {
+                                                                             "const":  0
+                                                                         }
+                                                                     ],
+                                                                     [
+                                                                         "a0",
+                                                                         4800,
+                                                                         4848,
+                                                                         {
+                                                                             "rampFrom":  49
+                                                                         }
+                                                                     ]
+                                                                 ],
+                                                     "stopHeld":  [
+                                                                      [
+                                                                          10105,
+                                                                          "dir"
+                                                                      ],
+                                                                      [
+                                                                          10200,
+                                                                          "pipe"
+                                                                      ]
+                                                                  ],
+                                                     "outstanding":  [
+                                                                         "dir",
+                                                                         "pipe"
+                                                                     ],
+                                                     "returns":  [
+
+                                                                 ],
+                                                     "held":  [
+                                                                  "dir",
+                                                                  "pipe"
+                                                              ],
+                                                     "pending":  [
+
+                                                                 ],
+                                                     "admission":  "held"
+                                                 }
+                                    },
+                                    {
+                                        "in":  [
+                                                   10202,
+                                                   "releaseProof",
+                                                   "dir"
+                                               ],
+                                        "want":  {
+                                                     "outstanding":  [
+                                                                         "pipe"
+                                                                     ],
+                                                     "terminal":  [
+                                                                      "E_START_CANCELLED",
+                                                                      null,
+                                                                      "event"
+                                                                  ],
+                                                     "stopHeld":  [
+                                                                      [
+                                                                          10105,
+                                                                          "dir"
+                                                                      ],
+                                                                      [
+                                                                          10200,
+                                                                          "pipe"
+                                                                      ]
+                                                                  ],
+                                                     "returns":  [
+
+                                                                 ],
+                                                     "held":  [
+                                                                  "dir",
+                                                                  "pipe"
+                                                              ],
+                                                     "pending":  [
+
+                                                                 ],
+                                                     "admission":  "held"
+                                                 }
+                                    },
+                                    {
+                                        "in":  [
+                                                   10203,
+                                                   "releaseProof",
+                                                   "pipe"
+                                               ],
+                                        "want":  {
+                                                     "outstanding":  [
+
+                                                                     ],
+                                                     "returns":  [
+                                                                     [
+                                                                         10203,
+                                                                         "E_START_CANCELLED",
+                                                                         null,
+                                                                         false
+                                                                     ]
+                                                                 ],
+                                                     "terminal":  [
+                                                                      "E_START_CANCELLED",
+                                                                      null,
+                                                                      "event"
+                                                                  ],
+                                                     "stopHeld":  [
+                                                                      [
+                                                                          10105,
+                                                                          "dir"
+                                                                      ],
+                                                                      [
+                                                                          10200,
+                                                                          "pipe"
+                                                                      ]
+                                                                  ],
+                                                     "held":  [
+
+                                                              ],
+                                                     "pending":  [
+
+                                                                 ],
+                                                     "admission":  "free"
+                                                 }
+                                    },
+                                    {
+                                        "in":  [
+                                                   10204,
+                                                   "advance"
+                                               ],
+                                        "want":  {
+                                                     "terminal":  [
+                                                                      "E_START_CANCELLED",
+                                                                      null,
+                                                                      "event"
+                                                                  ],
+                                                     "req":  [
+                                                                 [
+                                                                     10100,
+                                                                     0,
+                                                                     0
+                                                                 ]
+                                                             ],
+                                                     "flow":  [
+                                                                  "video:first",
+                                                                  "audio:0:0"
+                                                              ],
+                                                     "content":  [
+                                                                     [
+                                                                         "video",
+                                                                         0,
+                                                                         4,
+                                                                         {
+                                                                             "const":  "F"
+                                                                         }
+                                                                     ],
+                                                                     [
+                                                                         "a0",
+                                                                         0,
+                                                                         4800,
+                                                                         {
+                                                                             "const":  0
+                                                                         }
+                                                                     ],
+                                                                     [
+                                                                         "a0",
+                                                                         4800,
+                                                                         4848,
+                                                                         {
+                                                                             "rampFrom":  49
+                                                                         }
+                                                                     ]
+                                                                 ],
+                                                     "stopHeld":  [
+                                                                      [
+                                                                          10105,
+                                                                          "dir"
+                                                                      ],
+                                                                      [
+                                                                          10200,
+                                                                          "pipe"
+                                                                      ]
+                                                                  ],
+                                                     "outstanding":  [
+
+                                                                     ],
+                                                     "returns":  [
+                                                                     [
+                                                                         10203,
+                                                                         "E_START_CANCELLED",
+                                                                         null,
+                                                                         false
+                                                                     ]
+                                                                 ],
+                                                     "held":  [
+
+                                                              ],
+                                                     "pending":  [
+
+                                                                 ],
+                                                     "admission":  "free"
+                                                 }
+                                    }
+                                ]
+                  },
+                  {
+                      "id":  "COMBO-FAIL",
+                      "src":  "DR-5; START-05; OWN-01/04; conv§7",
+                      "init":  {
+                                   "stage":  "D",
+                                   "route":  0,
+                                   "tracks":  1,
+                                   "mode":  "H6",
+                                   "fps":  30,
+                                   "sampleRate":  48000,
+                                   "admitAt":  0,
+                                   "held":  [
+                                                "dir"
+                                            ],
+                                   "pending":  [
+                                                   "pipe"
+                                               ]
+                               },
+                      "steps":  [
+                                    {
+                                        "in":  [
+                                                   10000,
+                                                   "videoConnected",
+                                                   0
+                                               ],
+                                        "want":  {
+                                                     "req":  [
+
+                                                             ],
+                                                     "flow":  [
+
+                                                              ],
+                                                     "content":  [
+
+                                                                 ],
+                                                     "terminal":  null,
+                                                     "outstanding":  [
+                                                                         "dir",
+                                                                         "pipe"
+                                                                     ],
+                                                     "stopHeld":  [
+
+                                                                  ],
+                                                     "returns":  [
+
+                                                                 ],
+                                                     "held":  [
+                                                                  "dir"
+                                                              ],
+                                                     "pending":  [
+                                                                     "pipe"
+                                                                 ],
+                                                     "admission":  "held"
+                                                 }
+                                    },
+                                    {
+                                        "in":  [
+                                                   10000,
+                                                   "seed",
+                                                   0,
+                                                   10000,
+                                                   "S"
+                                               ],
+                                        "want":  {
+                                                     "req":  [
+
+                                                             ],
+                                                     "content":  [
+
+                                                                 ],
+                                                     "terminal":  null,
+                                                     "outstanding":  [
+                                                                         "dir",
+                                                                         "pipe"
+                                                                     ],
+                                                     "stopHeld":  [
+
+                                                                  ],
+                                                     "returns":  [
+
+                                                                 ],
+                                                     "held":  [
+                                                                  "dir"
+                                                              ],
+                                                     "pending":  [
+                                                                     "pipe"
+                                                                 ],
+                                                     "admission":  "held"
+                                                 }
+                                    },
+                                    {
+                                        "in":  [
+                                                   10100,
+                                                   "fresh",
+                                                   0,
+                                                   10100,
+                                                   "F"
+                                               ],
+                                        "want":  {
+                                                     "req":  [
+                                                                 [
+                                                                     10100,
+                                                                     0,
+                                                                     0
+                                                                 ]
+                                                             ],
+                                                     "flow":  [
+                                                                  "video:first",
+                                                                  "audio:0:0"
+                                                              ],
+                                                     "content":  [
+                                                                     [
+                                                                         "video",
+                                                                         0,
+                                                                         4,
+                                                                         {
+                                                                             "const":  "F"
+                                                                         }
+                                                                     ]
+                                                                 ],
+                                                     "terminal":  null,
+                                                     "outstanding":  [
+                                                                         "dir",
+                                                                         "pipe"
+                                                                     ],
+                                                     "stopHeld":  [
+
+                                                                  ],
+                                                     "returns":  [
+
+                                                                 ],
+                                                     "held":  [
+                                                                  "dir"
+                                                              ],
+                                                     "pending":  [
+                                                                     "pipe"
+                                                                 ],
+                                                     "admission":  "held"
+                                                 }
+                                    },
+                                    {
+                                        "in":  [
+                                                   10100,
+                                                   "audioConnected",
+                                                   0,
+                                                   0
+                                               ],
+                                        "want":  {
+                                                     "content":  [
+                                                                     [
+                                                                         "video",
+                                                                         0,
+                                                                         4,
+                                                                         {
+                                                                             "const":  "F"
+                                                                         }
+                                                                     ]
+                                                                 ],
+                                                     "terminal":  null,
+                                                     "outstanding":  [
+                                                                         "dir",
+                                                                         "pipe"
+                                                                     ],
+                                                     "stopHeld":  [
+
+                                                                  ],
+                                                     "returns":  [
+
+                                                                 ],
+                                                     "held":  [
+                                                                  "dir"
+                                                              ],
+                                                     "pending":  [
+                                                                     "pipe"
+                                                                 ],
+                                                     "admission":  "held"
+                                                 }
+                                    },
+                                    {
+                                        "in":  [
+                                                   10100,
+                                                   "audioActivated",
+                                                   0,
+                                                   0
+                                               ],
+                                        "want":  {
+                                                     "content":  [
+                                                                     [
+                                                                         "video",
+                                                                         0,
+                                                                         4,
+                                                                         {
+                                                                             "const":  "F"
+                                                                         }
+                                                                     ],
+                                                                     [
+                                                                         "a0",
+                                                                         0,
+                                                                         4800,
+                                                                         {
+                                                                             "const":  0
+                                                                         }
+                                                                     ]
+                                                                 ],
+                                                     "terminal":  null,
+                                                     "outstanding":  [
+                                                                         "dir",
+                                                                         "pipe"
+                                                                     ],
+                                                     "stopHeld":  [
+
+                                                                  ],
+                                                     "returns":  [
+
+                                                                 ],
+                                                     "held":  [
+                                                                  "dir"
+                                                              ],
+                                                     "pending":  [
+                                                                     "pipe"
+                                                                 ],
+                                                     "admission":  "held"
+                                                 }
+                                    },
+                                    {
+                                        "in":  [
+                                                   10101,
+                                                   "packet",
+                                                   "P",
+                                                   4752
+                                               ],
+                                        "want":  {
+                                                     "content":  [
+                                                                     [
+                                                                         "video",
+                                                                         0,
+                                                                         4,
+                                                                         {
+                                                                             "const":  "F"
+                                                                         }
+                                                                     ],
+                                                                     [
+                                                                         "a0",
+                                                                         0,
+                                                                         4800,
+                                                                         {
+                                                                             "const":  0
+                                                                         }
+                                                                     ],
+                                                                     [
+                                                                         "a0",
+                                                                         4800,
+                                                                         4848,
+                                                                         {
+                                                                             "rampFrom":  49
+                                                                         }
+                                                                     ]
+                                                                 ],
+                                                     "terminal":  null,
+                                                     "outstanding":  [
+                                                                         "dir",
+                                                                         "pipe"
+                                                                     ],
+                                                     "stopHeld":  [
+
+                                                                  ],
+                                                     "returns":  [
+
+                                                                 ],
+                                                     "held":  [
+                                                                  "dir"
+                                                              ],
+                                                     "pending":  [
+                                                                     "pipe"
+                                                                 ],
+                                                     "admission":  "held"
+                                                 }
+                                    },
+                                    {
+                                        "in":  [
+                                                   10105,
+                                                   "fail",
+                                                   0,
+                                                   "E_START_FAILED"
+                                               ],
+                                        "want":  {
+                                                     "terminal":  [
+                                                                      "E_START_FAILED",
+                                                                      [
+                                                                          0
+                                                                      ],
+                                                                      "event"
+                                                                  ],
+                                                     "stopHeld":  [
+                                                                      [
+                                                                          10105,
+                                                                          "dir"
+                                                                      ]
+                                                                  ],
+                                                     "outstanding":  [
+                                                                         "dir",
+                                                                         "pipe"
+                                                                     ],
+                                                     "returns":  [
+
+                                                                 ],
+                                                     "held":  [
+                                                                  "dir"
+                                                              ],
+                                                     "pending":  [
+                                                                     "pipe"
+                                                                 ],
+                                                     "admission":  "held"
+                                                 }
+                                    },
+                                    {
+                                        "in":  [
+                                                   10200,
+                                                   "acquired",
+                                                   "pipe"
+                                               ],
+                                        "want":  {
+                                                     "stopHeld":  [
+                                                                      [
+                                                                          10105,
+                                                                          "dir"
+                                                                      ],
+                                                                      [
+                                                                          10200,
+                                                                          "pipe"
+                                                                      ]
+                                                                  ],
+                                                     "outstanding":  [
+                                                                         "dir",
+                                                                         "pipe"
+                                                                     ],
+                                                     "terminal":  [
+                                                                      "E_START_FAILED",
+                                                                      [
+                                                                          0
+                                                                      ],
+                                                                      "event"
+                                                                  ],
+                                                     "returns":  [
+
+                                                                 ],
+                                                     "held":  [
+                                                                  "dir",
+                                                                  "pipe"
+                                                              ],
+                                                     "pending":  [
+
+                                                                 ],
+                                                     "admission":  "held"
+                                                 }
+                                    },
+                                    {
+                                        "in":  [
+                                                   10201,
+                                                   "packet",
+                                                   "LATE",
+                                                   4848
+                                               ],
+                                        "want":  {
+                                                     "terminal":  [
+                                                                      "E_START_FAILED",
+                                                                      [
+                                                                          0
+                                                                      ],
+                                                                      "event"
+                                                                  ],
+                                                     "req":  [
+                                                                 [
+                                                                     10100,
+                                                                     0,
+                                                                     0
+                                                                 ]
+                                                             ],
+                                                     "flow":  [
+                                                                  "video:first",
+                                                                  "audio:0:0"
+                                                              ],
+                                                     "content":  [
+                                                                     [
+                                                                         "video",
+                                                                         0,
+                                                                         4,
+                                                                         {
+                                                                             "const":  "F"
+                                                                         }
+                                                                     ],
+                                                                     [
+                                                                         "a0",
+                                                                         0,
+                                                                         4800,
+                                                                         {
+                                                                             "const":  0
+                                                                         }
+                                                                     ],
+                                                                     [
+                                                                         "a0",
+                                                                         4800,
+                                                                         4848,
+                                                                         {
+                                                                             "rampFrom":  49
+                                                                         }
+                                                                     ]
+                                                                 ],
+                                                     "stopHeld":  [
+                                                                      [
+                                                                          10105,
+                                                                          "dir"
+                                                                      ],
+                                                                      [
+                                                                          10200,
+                                                                          "pipe"
+                                                                      ]
+                                                                  ],
+                                                     "outstanding":  [
+                                                                         "dir",
+                                                                         "pipe"
+                                                                     ],
+                                                     "returns":  [
+
+                                                                 ],
+                                                     "held":  [
+                                                                  "dir",
+                                                                  "pipe"
+                                                              ],
+                                                     "pending":  [
+
+                                                                 ],
+                                                     "admission":  "held"
+                                                 }
+                                    },
+                                    {
+                                        "in":  [
+                                                   10202,
+                                                   "releaseProof",
+                                                   "dir"
+                                               ],
+                                        "want":  {
+                                                     "outstanding":  [
+                                                                         "pipe"
+                                                                     ],
+                                                     "terminal":  [
+                                                                      "E_START_FAILED",
+                                                                      [
+                                                                          0
+                                                                      ],
+                                                                      "event"
+                                                                  ],
+                                                     "stopHeld":  [
+                                                                      [
+                                                                          10105,
+                                                                          "dir"
+                                                                      ],
+                                                                      [
+                                                                          10200,
+                                                                          "pipe"
+                                                                      ]
+                                                                  ],
+                                                     "returns":  [
+
+                                                                 ],
+                                                     "held":  [
+                                                                  "dir",
+                                                                  "pipe"
+                                                              ],
+                                                     "pending":  [
+
+                                                                 ],
+                                                     "admission":  "held"
+                                                 }
+                                    },
+                                    {
+                                        "in":  [
+                                                   10203,
+                                                   "releaseProof",
+                                                   "pipe"
+                                               ],
+                                        "want":  {
+                                                     "outstanding":  [
+
+                                                                     ],
+                                                     "returns":  [
+                                                                     [
+                                                                         10203,
+                                                                         "E_START_FAILED",
+                                                                         [
+                                                                             0
+                                                                         ],
+                                                                         false
+                                                                     ]
+                                                                 ],
+                                                     "terminal":  [
+                                                                      "E_START_FAILED",
+                                                                      [
+                                                                          0
+                                                                      ],
+                                                                      "event"
+                                                                  ],
+                                                     "stopHeld":  [
+                                                                      [
+                                                                          10105,
+                                                                          "dir"
+                                                                      ],
+                                                                      [
+                                                                          10200,
+                                                                          "pipe"
+                                                                      ]
+                                                                  ],
+                                                     "held":  [
+
+                                                              ],
+                                                     "pending":  [
+
+                                                                 ],
+                                                     "admission":  "free"
+                                                 }
+                                    },
+                                    {
+                                        "in":  [
+                                                   10204,
+                                                   "advance"
+                                               ],
+                                        "want":  {
+                                                     "terminal":  [
+                                                                      "E_START_FAILED",
+                                                                      [
+                                                                          0
+                                                                      ],
+                                                                      "event"
+                                                                  ],
+                                                     "req":  [
+                                                                 [
+                                                                     10100,
+                                                                     0,
+                                                                     0
+                                                                 ]
+                                                             ],
+                                                     "flow":  [
+                                                                  "video:first",
+                                                                  "audio:0:0"
+                                                              ],
+                                                     "content":  [
+                                                                     [
+                                                                         "video",
+                                                                         0,
+                                                                         4,
+                                                                         {
+                                                                             "const":  "F"
+                                                                         }
+                                                                     ],
+                                                                     [
+                                                                         "a0",
+                                                                         0,
+                                                                         4800,
+                                                                         {
+                                                                             "const":  0
+                                                                         }
+                                                                     ],
+                                                                     [
+                                                                         "a0",
+                                                                         4800,
+                                                                         4848,
+                                                                         {
+                                                                             "rampFrom":  49
+                                                                         }
+                                                                     ]
+                                                                 ],
+                                                     "stopHeld":  [
+                                                                      [
+                                                                          10105,
+                                                                          "dir"
+                                                                      ],
+                                                                      [
+                                                                          10200,
+                                                                          "pipe"
+                                                                      ]
+                                                                  ],
+                                                     "outstanding":  [
+
+                                                                     ],
+                                                     "returns":  [
+                                                                     [
+                                                                         10203,
+                                                                         "E_START_FAILED",
+                                                                         [
+                                                                             0
+                                                                         ],
+                                                                         false
+                                                                     ]
+                                                                 ],
+                                                     "held":  [
+
+                                                              ],
+                                                     "pending":  [
+
+                                                                 ],
+                                                     "admission":  "free"
+                                                 }
+                                    }
+                                ]
+                  }
+              ]
+}

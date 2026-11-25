@@ -1,0 +1,43 @@
+{
+  "schema": 1,
+  "note": "Admission expectations from V4 START-01 (closed, must not regress) and user policy: region zero-audio is rejected at every entry (desktop E_INVALID_AUDIO_PLAN, core keeps E_TARGET_LOST). Checked exhaustively over all flag combinations; first matching row wins.",
+  "desktop": [
+    {"when":{"invalid_config":true},"expect":"E_INVALID_CONFIG","src":["V4-START-01"]},
+    {"when":{"zero_audio_region":true},"expect":"E_INVALID_AUDIO_PLAN","src":["policy","proposal:168"]},
+    {"when":{"axis_lt_64":true},"expect":"E_INVALID_REGION","src":["V4-START-01","NR-P1-01"]},
+    {"when":{"quant_lt_64":true},"expect":"E_REGION_OUTPUT_TOO_SMALL","src":["V4-START-01","NR-P1-01"]},
+    {"when":{"parent_resolve_fail":true},"expect":"E_TARGET_LOST","src":["V4-START-01"]},
+    {"when":{"in_flight":true},"expect":"E_START_IN_PROGRESS","src":["V4-START-01"]},
+    {"when":{"cleanup_held":true},"expect":"E_CLEANUP_PENDING","src":["V4-START-01"]},
+    {"when":{},"expect":"OK","src":["V4-START-01"]}
+  ],
+  "tray": [
+    {"when":{"active_published":true},"expect":"E_ALREADY_RECORDING","src":["V4-START-01"]},
+    {"when":{"in_flight":true},"expect":"E_START_IN_PROGRESS","src":["V4-START-01"]},
+    {"when":{"cleanup_held":true},"expect":"E_CLEANUP_PENDING","src":["V4-START-01"]},
+    {"when":{"has_recipe":false},"expect":"E_NO_TARGET","src":["V4-START-01"]},
+    {"when":{},"expect":"OK","src":["V4-START-01"]}
+  ],
+  "domain": {"desktopWorld":["in_flight","cleanup_held"],"trayWorld":["active_published","in_flight","cleanup_held","has_recipe"],"prevalidation":"invalid_config and zero_audio_region together: legacy-validator input, externally supplied first error. Do not score their relative priority. zero_audio_region abstracts the zero-audio guard for a region or monitor on desktop.","rejectedEffects":{"admissions":0,"dispatches":0,"files":0,"recipeWrites":0}},
+  "worldFlags": ["active_published","in_flight","cleanup_held","has_recipe"],
+  "desktopRequestFlags": ["invalid_config","zero_audio_region","axis_lt_64","quant_lt_64","parent_resolve_fail"],
+  "scenarios": [
+    {"id":"AD-1","src":["V4-START-01"],"entry":"desktop","world":{},"req":{},"expect":"OK"},
+    {"id":"AD-2","src":["V4-START-01"],"entry":"tray","world":{"active_published":true,"in_flight":true,"cleanup_held":true},"req":{},"expect":"E_ALREADY_RECORDING"},
+    {"id":"AD-3","src":["NR-P1-01"],"entry":"desktop","world":{"in_flight":true},"req":{"axis_lt_64":true,"parent_resolve_fail":true},"expect":"E_INVALID_REGION"},
+    {"id":"AD-4","src":["NR-P1-01"],"entry":"desktop","world":{},"req":{"quant_lt_64":true,"parent_resolve_fail":true},"expect":"E_REGION_OUTPUT_TOO_SMALL"},
+    {"id":"AD-5","src":["V4-START-01"],"entry":"desktop","world":{"in_flight":true},"req":{"parent_resolve_fail":true},"expect":"E_TARGET_LOST"},
+    {"id":"AD-6","src":["V4-START-01"],"entry":"desktop","world":{"in_flight":true,"cleanup_held":true},"req":{},"expect":"E_START_IN_PROGRESS"},
+    {"id":"AD-7","src":["V4-START-01"],"entry":"tray","world":{"in_flight":true,"cleanup_held":true},"req":{},"expect":"E_START_IN_PROGRESS"},
+    {"id":"AD-8","src":["V4-START-01"],"entry":"tray","world":{"cleanup_held":true},"req":{},"expect":"E_CLEANUP_PENDING"},
+    {"id":"AD-9","src":["V4-START-01"],"entry":"desktop","world":{"cleanup_held":true},"req":{"invalid_config":true},"expect":"E_INVALID_CONFIG"},
+    {"id":"AD-10","src":["policy"],"entry":"desktop","world":{},"req":{"zero_audio_region":true},"expect":"E_INVALID_AUDIO_PLAN"}
+  ],
+  "entryCases": [
+    {"id":"AD-MON","source":"V4:471","given":"desktop monitor, no audio, valid geometry, idle","events":["start"],"expect":"E_INVALID_AUDIO_PLAN; no registration or dispatch"},
+    {"id":"AD-CORE","source":"V4:471; route.rs:1978","given":"direct Rust region, no audio","events":["start"],"expect":"E_TARGET_LOST; no recording, no recipe; no assertion on unresolved index"},
+    {"id":"AD-TRAY-0","source":"proposal:168; V4:307,471","given":"tray, stored region request with zero audio, no activity","events":["take recipe and register","validate core request"],"expect":"refused, E_TARGET_LOST by core; no publish or recipe overwrite"},
+    {"id":"AD-TRAY-R","source":"V4:307; DR-1","given":"tray idle, recipe with region at index 1","events":["atomically take recipe and register","resolve region 1 outside lock: fails before dispatch","stop"],"expect":"E_TARGET_LOST [1], one admission, zero dispatches; later stop cannot overwrite"},
+    {"id":"AD-TRAY-C","source":"V4:307,337; DR-1","given":"same registered tray request","events":["stop registered","resolve region 1 failure registered"],"expect":"E_START_CANCELLED None, zero dispatches"}
+  ]
+}

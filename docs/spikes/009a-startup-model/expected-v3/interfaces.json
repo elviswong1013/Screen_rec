@@ -1,0 +1,28 @@
+{
+  "schema":3,"timeUnit":"ms","pairs":[
+    {"id":"MODE","source":"DR-5, V4 PH-05","init":{"stage":"D","route":0,"tracks":1,"peerRequiresVideo":true,"admitAt":0},"prefix":[[10000,"videoConnected",0],[10000,"connectAudio",0,0]],"tail":[[15000,"advance"]],
+     "a":{"set":{"mode":"H6"},"want":{"audioWaitStarts":[],"terminal":null}},
+     "b":{"set":{"mode":"naive"},"want":{"audioWaitStarts":[[10000,0,0]],"terminal":["E_START_FAILED",[0],"ph05"]}}},
+    {"id":"UI-VAL","source":"DR-8, V4:423","init":{"stage":"validation","pendingValidation":2,"nextInvoke":3,"busy":true,"tier":"Original","choices":[7],"rows":[["ready",1920,1080]],"snapshotCurrent":true},"prefix":[],"tail":[[1,"validationReply","$value",[["ready",1920,1080]]]],
+     "a":{"value":1,"want":{"pendingValidation":2,"busy":true,"invokes":[]}},
+     "b":{"value":2,"want":{"pendingValidation":null,"busy":true,"invokes":[3]}}},
+    {"id":"UI-START","source":"conv§10.3, V4:424","init":{"stage":"invoked","pendingInvoke":2,"busy":true,"choices":[7,8],"startedChoices":[7],"confirmed":true},"prefix":[],"tail":[[1,"startReply","$value",{"ok":true}]],
+     "a":{"value":1,"want":{"busy":true,"pendingInvoke":2,"choices":[7,8],"confirmed":true}},
+     "b":{"value":2,"want":{"busy":false,"pendingInvoke":null,"choices":[8],"confirmed":false}}},
+    {"id":"OWN","source":"V4:359–362, conv§9","init":{"stage":"D","held":["dir"],"pending":[],"admitAt":0},"prefix":[[9000,"begin","$value"],[10000,"fail",0,"E_START_FAILED"],[10100,"releaseProof","dir"]],"tail":[[10200,"acquired","pipe"],[10300,"releaseProof","pipe"]],
+     "a":{"value":"pipe","want":{"stopHeld":[[10000,"dir"],[10200,"pipe"]],"outstanding":[],"admission":"free","returns":[[10300,"E_START_FAILED",[0],false]]}},
+     "b":{"value":"other","want":{"stopHeld":[[10000,"dir"]],"outstanding":["other"],"admission":"held","returns":[]}}},
+    {"id":"RETURN","source":"V4:362,445","init":{"stage":"D","held":["dir"],"pending":[],"admitAt":0},"prefix":[[10000,"fail",0,"E_START_FAILED"]],"tail":[["$value","releaseProof","dir"],[13000,"advance"]],
+     "a":{"value":11999,"want":{"returns":[[11999,"E_START_FAILED",[0],false]],"outstanding":[],"admission":"free"}},
+     "b":{"value":12001,"want":{"returns":[[12000,"E_START_FAILED",[0],true]],"outstanding":[],"admission":"free"}}},
+    {"id":"ENC","source":"V4:344,441,443; DR-4","init":{"stage":"beforeC","admitAt":0,"candidates":["a","b"]},"prefix":[[50000,"preflightStart"],[72000,"probeStart","a1","a"],[74000,"nonzero","a1"],[74500,"advance"]],"tail":[["$value","cleanupConfirmed","a1"]],
+     "a":{"value":74999,"want":{"launches":[[74999,"b"]],"terminal":null}},
+     "b":{"value":75000,"want":{"launches":[],"terminal":["E_START_TIMEOUT",null,"ph02"]}}},
+    {"id":"PH04","source":"V4:443; DR-1","init":{"stage":"beforeC","admitAt":0,"candidates":["a","b"]},"prefix":[[1000,"preflightStart"],[2000,"probeStart","a1","a"],[3000,"nonzero","a1"]],"tail":[["$value","advance"]],
+     "a":{"value":48999,"want":{"launches":[],"terminal":null}},
+     "b":{"value":49000,"want":{"launches":[],"terminal":["E_ENCODER_PROBE_TIMEOUT",null,"ph04"]}}},
+    {"id":"MEDIA-WRITES","source":"conv§7, 001 REQ-18/25, DR-5","init":{"stage":"D","route":0,"mode":"H6","tracks":1,"fps":30,"sampleRate":48000,"admitAt":0},"prefix":[[10000,"videoConnected",0],[10000,"seed",0,10000],[10100,"fresh",0,10100],[10100,"connectAudio",0,0],[10100,"audioConnected",0,0],[10100,"audioStart",0,0]],"tail":[[10101,"packet",0,0,"$value",96]],
+     "a":{"value":4704,"want":{"writes":[["video",0,3,"fresh"],["video",3,4,"fresh"],["a0",0,4800,"silence"]]}},
+     "b":{"value":4752,"want":{"writes":[["video",0,3,"fresh"],["video",3,4,"fresh"],["a0",0,4800,"silence"],["a0",4800,4848,"packet"]]}}}
+  ]
+}

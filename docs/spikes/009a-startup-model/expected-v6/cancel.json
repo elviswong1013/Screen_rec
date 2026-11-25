@@ -1,0 +1,20 @@
+{
+  "schema":6,
+  "timeUnit":"ms",
+  "cases":[
+    {"id":"COMBO-CANCEL-V6","src":"DR-5; START-05; OWN-01/04; conv§7","init":{"stage":"D","route":0,"tracks":1,"mode":"H6","fps":30,"sampleRate":48000,"admitAt":0,"held":["dir"],"pending":["pipe"]},"steps":[
+      {"in":[10000,"videoConnected",0],"want":{"req":[],"flow":[],"content":[],"terminal":null,"admission":"held","held":["dir"],"pending":["pipe"],"outstanding":["dir","pipe"],"stopHeld":[],"returns":[]}},
+      {"in":[10000,"seed",0,10000,"S"],"want":{"req":[],"content":[],"terminal":null,"admission":"held","held":["dir"],"pending":["pipe"],"outstanding":["dir","pipe"],"stopHeld":[],"returns":[]}},
+      {"in":[10100,"fresh",0,10100,"F"],"want":{"req":[[10100,0,0]],"flow":["video:first","audio:0:0"],"content":[["video",0,4,{"const":"F"}]],"terminal":null,"admission":"held","held":["dir"],"pending":["pipe"],"outstanding":["dir","pipe"],"stopHeld":[],"returns":[]}},
+      {"in":[10100,"audioConnected",0,0],"want":{"content":[["video",0,4,{"const":"F"}]],"terminal":null,"admission":"held","held":["dir"],"pending":["pipe"],"outstanding":["dir","pipe"],"stopHeld":[],"returns":[]}},
+      {"in":[10100,"audioActivated",0,0],"want":{"content":[["video",0,4,{"const":"F"}],["a0",0,4800,{"const":0}]],"terminal":null,"admission":"held","held":["dir"],"pending":["pipe"],"outstanding":["dir","pipe"],"stopHeld":[],"returns":[]}},
+      {"in":[10101,"packet","P",4752],"want":{"content":[["video",0,4,{"const":"F"}],["a0",0,4800,{"const":0}],["a0",4800,4848,{"rampFrom":49}]],"terminal":null,"admission":"held","held":["dir"],"pending":["pipe"],"outstanding":["dir","pipe"],"stopHeld":[],"returns":[]}},
+      {"in":[10105,"cancel"],"want":{"terminal":["E_START_CANCELLED",null,"event"],"admission":"held","held":["dir"],"pending":["pipe"],"outstanding":["dir","pipe"],"stopHeld":[[10105,"dir"]],"returns":[]}},
+      {"in":[10200,"acquired","pipe"],"want":{"terminal":["E_START_CANCELLED",null,"event"],"admission":"held","held":["dir","pipe"],"pending":[],"outstanding":["dir","pipe"],"stopHeld":[[10105,"dir"],[10200,"pipe"]],"returns":[]}},
+      {"in":[10201,"packet","LATE",4848],"want":{"terminal":["E_START_CANCELLED",null,"event"],"req":[[10100,0,0]],"flow":["video:first","audio:0:0"],"content":[["video",0,4,{"const":"F"}],["a0",0,4800,{"const":0}],["a0",4800,4848,{"rampFrom":49}]],"admission":"held","held":["dir","pipe"],"pending":[],"outstanding":["dir","pipe"],"stopHeld":[[10105,"dir"],[10200,"pipe"]],"returns":[]}},
+      {"in":[10202,"releaseProof","dir"],"want":{"terminal":["E_START_CANCELLED",null,"event"],"admission":"held","held":["pipe"],"pending":[],"outstanding":["pipe"],"stopHeld":[[10105,"dir"],[10200,"pipe"]],"returns":[]}},
+      {"in":[10203,"releaseProof","pipe"],"want":{"terminal":["E_START_CANCELLED",null,"event"],"admission":"free","held":[],"pending":[],"outstanding":[],"stopHeld":[[10105,"dir"],[10200,"pipe"]],"returns":[[10203,"E_START_CANCELLED",null,false]]}},
+      {"in":[10204,"advance"],"want":{"terminal":["E_START_CANCELLED",null,"event"],"req":[[10100,0,0]],"flow":["video:first","audio:0:0"],"content":[["video",0,4,{"const":"F"}],["a0",0,4800,{"const":0}],["a0",4800,4848,{"rampFrom":49}]],"admission":"free","held":[],"pending":[],"outstanding":[],"stopHeld":[[10105,"dir"],[10200,"pipe"]],"returns":[[10203,"E_START_CANCELLED",null,false]]}}
+    ]}
+  ]
+}

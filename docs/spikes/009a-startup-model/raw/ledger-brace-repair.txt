@@ -1,0 +1,108 @@
+arbiter.json closing-brace repair (evidence)
+source before repair: C:\Users\elvis\AppData\Local\Temp\opencode\screenrec-009a-spike\arbiter.before.json
+lines: 511 (unchanged)
+changed lines: 34
+each change adds exactly one "}" so the scenario object is closed
+
+line 36
+  before: "...cleanup_pending\":true}}}],"
+  after : "...leanup_pending\":true}}}]},"
+line 41
+  before: "...cleanup_pending\":true}}}],"
+  after : "...leanup_pending\":true}}}]},"
+line 60
+  before: "...\":\"route\",\"stage\":\"B\"}}}],"
+  after : "...:\"route\",\"stage\":\"B\"}}}]},"
+line 65
+  before: "...\":\"route\",\"stage\":\"B\"}}}],"
+  after : "...:\"route\",\"stage\":\"B\"}}}]},"
+line 72
+  before: "...\":\"batch\",\"stage\":\"B\"}}}],"
+  after : "...:\"batch\",\"stage\":\"B\"}}}]},"
+line 78
+  before: "...\":\"route\",\"stage\":\"B\"}}}],"
+  after : "...:\"route\",\"stage\":\"B\"}}}]},"
+line 82
+  before: "...\":\"route\",\"stage\":\"B\"}}}],"
+  after : "...:\"route\",\"stage\":\"B\"}}}]},"
+line 88
+  before: "...\":\"route\",\"stage\":\"B\"}}}],"
+  after : "...:\"route\",\"stage\":\"B\"}}}]},"
+line 93
+  before: "...\":\"route\",\"stage\":\"B\"}}}],"
+  after : "...:\"route\",\"stage\":\"B\"}}}]},"
+line 101
+  before: "...\":\"batch\",\"stage\":\"B\"}}}],"
+  after : "...:\"batch\",\"stage\":\"B\"}}}]},"
+line 105
+  before: "...\":\"route\",\"stage\":\"B\"}}}],"
+  after : "...:\"route\",\"stage\":\"B\"}}}]},"
+line 116
+  before: "...cleanup_pending\":true}}}],"
+  after : "...leanup_pending\":true}}}]},"
+line 121
+  before: "...\":\"event\",\"stage\":\"B\"}}}],"
+  after : "...:\"event\",\"stage\":\"B\"}}}]},"
+line 125
+  before: "...\":\"event\",\"stage\":\"B\"}}}],"
+  after : "...:\"event\",\"stage\":\"B\"}}}]},"
+line 129
+  before: "...\":\"event\",\"stage\":\"B\"}}}],"
+  after : "...:\"event\",\"stage\":\"B\"}}}]},"
+line 132
+  before: "...tions\":[{\"dims\":null}]}}],"
+  after : "...ions\":[{\"dims\":null}]}}]},"
+line 138
+  before: "...0},\"snap\":{\"stage\":\"C\"}}],"
+  after : "...},\"snap\":{\"stage\":\"C\"}}]},"
+line 141
+  before: "...\":\"event\",\"stage\":\"B\"}}}],"
+  after : "...:\"event\",\"stage\":\"B\"}}}]},"
+line 146
+  before: "...\":\"event\",\"stage\":\"C\"}}}],"
+  after : "...:\"event\",\"stage\":\"C\"}}}]},"
+line 157
+  before: "...\":\"event\",\"stage\":\"B\"}}}],"
+  after : "...:\"event\",\"stage\":\"B\"}}}]},"
+line 164
+  before: "...ected\":\"already_ready\"}}],"
+  after : "...cted\":\"already_ready\"}}]},"
+line 168
+  before: "...\":\"event\",\"stage\":\"B\"}}}],"
+  after : "...:\"event\",\"stage\":\"B\"}}}]},"
+line 171
+  before: "...tions\":[{\"dims\":null}]}}],"
+  after : "...ions\":[{\"dims\":null}]}}]},"
+line 176
+  before: "...\":\"event\",\"stage\":\"B\"}}}],"
+  after : "...:\"event\",\"stage\":\"B\"}}}]},"
+line 180
+  before: "...\":\"event\",\"stage\":\"B\"}}}],"
+  after : "...:\"event\",\"stage\":\"B\"}}}]},"
+line 184
+  before: "...0},\"snap\":{\"stage\":\"C\"}}],"
+  after : "...},\"snap\":{\"stage\":\"C\"}}]},"
+line 187
+  before: "...\":\"event\",\"stage\":\"B\"}}}],"
+  after : "...:\"event\",\"stage\":\"B\"}}}]},"
+line 191
+  before: "...inal\":null,\"stage\":\"B\"}}],"
+  after : "...nal\":null,\"stage\":\"B\"}}]},"
+line 195
+  before: "...\":\"event\",\"stage\":\"B\"}}}],"
+  after : "...:\"event\",\"stage\":\"B\"}}}]},"
+line 220
+  before: "...recipe_written\":false}}}],"
+  after : "...ecipe_written\":false}}}]},"
+line 228
+  before: "...recipe_written\":false}}}],"
+  after : "...ecipe_written\":false}}}]},"
+line 267
+  before: "...e\":\"ph04\",\"stage\":\"C\"}}}],"
+  after : "...\":\"ph04\",\"stage\":\"C\"}}}]},"
+line 280
+  before: "...cleanup_pending\":true}}}],"
+  after : "...leanup_pending\":true}}}]},"
+line 285
+  before: "...\":\"event\",\"stage\":\"C\"}}}],"
+  after : "...:\"event\",\"stage\":\"C\"}}}]},"

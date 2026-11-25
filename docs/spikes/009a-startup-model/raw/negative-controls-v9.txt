@@ -1,0 +1,27 @@
+# v9 negative controls（观察到）
+
+三条负对照均在 `node tools/spikes/009a-startup-model/check.mjs` 上实际运行；每条只注入一个具名错误，退出码均为 1。正确实现随后恢复并两次全绿。
+
+1. 停止后发布仍报 recording
+
+```text
+FAIL COMBO-STOP-PUBLISH-V9
+  step 10 in [10114,"publish"]
+    published: want [[10112,["r0"],"recording"],[10114,["r0"],"stopping"]] got [[10112,["r0"],"recording"],[10114,["r0"],"recording"]]
+```
+
+2. 重复 finalize 重复计数
+
+```text
+FAIL COMBO-STOP-PUBLISH-V9
+  step 13 in [10117,"finalize"]
+    publishedMedia: want 1 got 2
+```
+
+3. 第二次 stopAll 仍扫描 r0
+
+```text
+FAIL COMBO-STOP-PUBLISH-V9
+  step 11 in [10115,"stopAll"]
+    requested: want [[10113,["r0"]],[10115,[]]] got [[10113,["r0"]],[10115,["r0"]]]
+```

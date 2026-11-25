@@ -1,0 +1,86 @@
+# 009A v6 负对照（组合轨迹版）
+
+五次均只临时修改 model.mjs，随后逐字节恢复；退出码均为 1。正确实现的最终验收见 report-v6.json。
+
+## 负对照 1
+
+FAIL MODE-H6
+  step 2 in [16000,"fresh",0,16000,"F"]
+    req: want [[16000,0,0]] got []
+    flow: want ["video:first","audio:0:0"] got ["video:first"]
+PASS MODE-NAIVE
+PASS RETURN-LATE
+PASS RETURN-EARLY
+FAIL MEDIA-DROP
+  step 2 in [10100,"fresh",0,10100,"F"]
+    req: want [[10100,0,0]] got []
+    flow: want ["video:first","audio:0:0"] got ["video:first"]
+FAIL MEDIA-TRIM
+  step 2 in [10100,"fresh",0,10100,"F"]
+    req: want [[10100,0,0]] got []
+    flow: want ["video:first","audio:0:0"] got ["video:first"]
+FAIL COMBO-CANCEL-V6
+  step 2 in [10100,"fresh",0,10100,"F"]
+    req: want [[10100,0,0]] got []
+    flow: want ["video:first","audio:0:0"] got ["video:first"]
+report: docs/spikes/009a-startup-model/raw/report-v6.json
+exit=1
+
+## 负对照 2
+
+PASS MODE-H6
+PASS MODE-NAIVE
+FAIL RETURN-LATE
+  step 2 in [12000,"advance"]
+    returns: want [[12000,"E_START_FAILED",[0],true]] got []
+PASS RETURN-EARLY
+PASS MEDIA-DROP
+PASS MEDIA-TRIM
+PASS COMBO-CANCEL-V6
+report: docs/spikes/009a-startup-model/raw/report-v6.json
+exit=1
+
+## 负对照 3
+
+PASS MODE-H6
+PASS MODE-NAIVE
+PASS RETURN-LATE
+PASS RETURN-EARLY
+PASS MEDIA-DROP
+FAIL MEDIA-TRIM
+  step 5 in [10101,"packet","P",4752]
+    content: want [["video",0,4,{"const":"F"}],["a0",0,4800,{"const":0}],["a0",4800,4848,{"rampFrom":49}]] got [["video",0,4,{"const":"F"}],["a0",0,4800,{"const":0}],["a0",4800,4848,{"rampFrom":1}]]
+FAIL COMBO-CANCEL-V6
+  step 5 in [10101,"packet","P",4752]
+    content: want [["video",0,4,{"const":"F"}],["a0",0,4800,{"const":0}],["a0",4800,4848,{"rampFrom":49}]] got [["video",0,4,{"const":"F"}],["a0",0,4800,{"const":0}],["a0",4800,4848,{"rampFrom":1}]]
+report: docs/spikes/009a-startup-model/raw/report-v6.json
+exit=1
+
+## 负对照 4
+
+PASS MODE-H6
+PASS MODE-NAIVE
+PASS RETURN-LATE
+PASS RETURN-EARLY
+PASS MEDIA-DROP
+PASS MEDIA-TRIM
+FAIL COMBO-CANCEL-V6
+  step 8 in [10201,"packet","LATE",4848]
+    content: want [["video",0,4,{"const":"F"}],["a0",0,4800,{"const":0}],["a0",4800,4848,{"rampFrom":49}]] got [["video",0,4,{"const":"F"}],["a0",0,4800,{"const":0}],["a0",4800,4848,{"rampFrom":49}],["a0",4848,4944,{"rampFrom":1}]]
+report: docs/spikes/009a-startup-model/raw/report-v6.json
+exit=1
+
+## 负对照 5
+
+PASS MODE-H6
+PASS MODE-NAIVE
+PASS RETURN-LATE
+PASS RETURN-EARLY
+PASS MEDIA-DROP
+PASS MEDIA-TRIM
+FAIL COMBO-CANCEL-V6
+  step 9 in [10202,"releaseProof","dir"]
+    admission: want "held" got "free"
+    returns: want [] got [[10202,"E_START_CANCELLED",null,false]]
+report: docs/spikes/009a-startup-model/raw/report-v6.json
+exit=1

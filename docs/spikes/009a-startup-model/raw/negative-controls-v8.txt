@@ -1,0 +1,51 @@
+# 009A v8 提交轨迹负对照
+
+三次均只临时修改 model.mjs，随后逐字节恢复；退出码均为 1。正确实现的最终验收见 report-v8.json。
+
+## 负对照 7
+
+PASS MODE-H6
+PASS MODE-NAIVE
+PASS RETURN-LATE
+PASS RETURN-EARLY
+PASS MEDIA-DROP
+PASS MEDIA-TRIM
+PASS COMBO-CANCEL-V6
+PASS COMBO-FAIL-V7
+FAIL COMBO-COMMIT-V8
+  step 6 in [10110,"commit"]
+    okReply: want [[10110,["r0"]]] got []
+report: docs/spikes/009a-startup-model/raw/report-v8.json
+exit=1
+
+## 负对照 8
+
+PASS MODE-H6
+PASS MODE-NAIVE
+PASS RETURN-LATE
+PASS RETURN-EARLY
+PASS MEDIA-DROP
+PASS MEDIA-TRIM
+PASS COMBO-CANCEL-V6
+PASS COMBO-FAIL-V7
+FAIL COMBO-COMMIT-V8
+  step 6 in [10110,"commit"]
+    error: start-ok receipt without complete commit state: {"committed":true,"admission":"free","held":[],"pending":[],"outstanding":[],"routeHeld":[],"routePending":[]}
+report: docs/spikes/009a-startup-model/raw/report-v8.json
+exit=1
+
+## 负对照 9
+
+PASS MODE-H6
+PASS MODE-NAIVE
+PASS RETURN-LATE
+PASS RETURN-EARLY
+PASS MEDIA-DROP
+PASS MEDIA-TRIM
+PASS COMBO-CANCEL-V6
+PASS COMBO-FAIL-V7
+FAIL COMBO-COMMIT-V8
+  step 6 in [10110,"commit"]
+    error: start-ok receipt without complete commit state: {"committed":true,"admission":"held","held":["dir"],"pending":["pipe"],"outstanding":["dir","pipe"],"routeHeld":[],"routePending":[]}
+report: docs/spikes/009a-startup-model/raw/report-v8.json
+exit=1
