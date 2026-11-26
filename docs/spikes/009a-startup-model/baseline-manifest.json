@@ -1,6 +1,7 @@
 {
   "head": "5eb6338d385ab2c310f9b9d395e817351a1b1785",
-  "note": "Spike 009a-startup-model baseline: SHA256 of every existing file the spike must leave byte-identical (24 spec/source/tool files, every sr-itests source file, and every tracked file the user had already modified), plus a digest over the whole git-visible tree. AC-10 compares against this table.",
+  "head_note": "Spike-start HEAD, not the current HEAD.",
+  "note": "Spike 009a-startup-model baseline: SHA256 of every existing file the spike must leave byte-identical (24 spec/source/tool files, every sr-itests source file, and every tracked file the user had already modified), plus a digest over the whole git-visible tree. AC-10 compares against this table. The authorized 2026-11-26 stage-1 documentation closure intentionally updated specs/009a-source-aspect-output.md and docs/reviews/009a-milestone-a-contract-migration-proposal-2026-11-24.md; their current bytes/sha256 and the tree digest supersede the earlier freeze for those two files only. Authorization evidence: docs/evidence/009a/follow-up-plan-2026-11-25-approved.md, copied from the user-approved follow-up plan.",
   "file_count": 61,
   "files": {
     "crates/sr-capture/src/canvas.rs": {
@@ -76,8 +77,8 @@
       "sha256": "9BD8156D4E947C9BA6A16E342EA48E13C6ED86BDFCC79FF9AC12D04493C09E4A"
     },
     "docs/reviews/009a-milestone-a-contract-migration-proposal-2026-11-24.md": {
-      "bytes": 59680,
-      "sha256": "45CCC52DF15BF63245B794D7655D70E189149AA6CECD4ED91DC5E634E3B21F52"
+      "bytes": 64164,
+      "sha256": "71E9AD316EEBB468F8AC2C54A1EE289A366265B2E584A5EB32E986B60CC226C5"
     },
     "docs/reviews/009a-startup-contract-convergence-2026-11-24.md": {
       "bytes": 25122,
@@ -92,8 +93,8 @@
       "sha256": "31A79A4BF3FA13C282D53D153A9C495FA0F5288F68436F6977E10C7BA2A238C7"
     },
     "specs/009a-source-aspect-output.md": {
-      "bytes": 93181,
-      "sha256": "CC3C95BCE3655E8E62C1371EAF0BD98058B6454A9C66F63F9952629712E14E63"
+      "bytes": 112603,
+      "sha256": "B927366E6AE48E26537786E8BFD52CDFD303D6720A26C3AB569BAC75BB1A838A"
     },
     "src-tauri/Cargo.toml": {
       "bytes": 1809,
@@ -248,9 +249,47 @@
       "sha256": "39FEA5040EBB603541E5834872744D74A8CCD3EFC5AA8B3940429B823F267A95"
     }
   },
+  "baseline_history": {
+    "superseded": [
+      {
+        "at": "2026-11-26",
+        "scope": "Only specs/009a-source-aspect-output.md and docs/reviews/009a-milestone-a-contract-migration-proposal-2026-11-24.md",
+        "reason": "stage-1 documentation closure",
+        "authorization": {
+          "path": "docs/evidence/009a/follow-up-plan-2026-11-25-approved.md",
+          "bytes": 3596,
+          "sha256": "9D8EE50A444E242B0FFA2DE6EAACBC4A15AE2F9FED559A17278BDDC7070E0FFD",
+          "source": "C:/Users/elvis/.plannotator/plans/009a-sdd-2026-11-25-approved.md",
+          "source_bytes": 3595,
+          "source_sha256": "961E83C627B7A1B7ADBDDF8361127035B4DF0F37F6149C32F3A3E85AF2E1DEFD",
+          "archive_note": "Archive is byte-identical to the source except for one trailing LF.",
+          "exception_approval": {
+            "path": "docs/evidence/009a/baseline-exception-approval-2026-11-26.md",
+            "bytes": 898,
+            "sha256": "D4D694515B847650507EB209566975851F0F3A5638B6DB8C6354DB40C37F8398",
+            "scope": "User-approved exception for the two revised documents only; original named baseline 59/61, updated named baseline 61/61."
+          }
+        },
+        "files": {
+          "docs/reviews/009a-milestone-a-contract-migration-proposal-2026-11-24.md": {
+            "bytes": 59680,
+            "sha256": "45CCC52DF15BF63245B794D7655D70E189149AA6CECD4ED91DC5E634E3B21F52"
+          },
+          "specs/009a-source-aspect-output.md": {
+            "bytes": 93181,
+            "sha256": "CC3C95BCE3655E8E62C1371EAF0BD98058B6454A9C66F63F9952629712E14E63"
+          }
+        },
+        "tree_digest": {
+          "file_count": 621,
+          "digest": "02A24F81A87F07F409663EE9884622E6F63CD7393489C60442213B861B3F098F"
+        }
+      }
+    ]
+  },
   "tree_digest": {
-    "algorithm": "SHA-256 (uppercase hex) of the UTF-8 text formed by newline-joining the lines '<sha256>  <path>' for every path reported by `git ls-files --cached --others --exclude-standard`, excluding docs/spikes/009a-startup-model/ and tools/spikes/009a-startup-model/, sorted by path",
-    "file_count": 621,
-    "digest": "02A24F81A87F07F409663EE9884622E6F63CD7393489C60442213B861B3F098F"
+    "algorithm": "SHA-256 (uppercase hex) of the UTF-8 text formed by joining the lines '<sha256>  <path>' with LF and no trailing newline for every path reported by `git ls-files --cached --others --exclude-standard`, excluding docs/spikes/009a-startup-model/ and tools/spikes/009a-startup-model/, sorted by path using ordinal comparison; executable reference: docs/evidence/009a/compute-tree-digest.ps1",
+    "file_count": 629,
+    "digest": "7321457530E8902037132112CC851E5CA2378C6296E970EBF9C5782D8E5C5A57"
   }
 }
