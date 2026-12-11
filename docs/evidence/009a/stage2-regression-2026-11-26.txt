@@ -1,0 +1,360 @@
+﻿009A stage-2 regression evidence (2026-11-27, startup-cleanup fix)
+commands.rs SHA-256 63E536B64E43466F7968E747573DE227B0936887720B40DA702F84DC1988D72E
+route.rs SHA-256 AE79103CAEC5BD3D8476B32BF3E4FD23FD28021BBA2D1A04BA520893F70D702F
+
+=== cargo test -p sr-pipeline ===
+
+   Compiling sr-pipeline v0.1.0 (C:\Users\elvis\Documents\From MSI\git_repository\Screen_rec\crates\sr-pipeline)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 4.33s
+     Running unittests src\lib.rs (target\debug\deps\sr_pipeline-4ec160a826a0e42c.exe)
+
+running 62 tests
+test finalize::tests::malformed_or_single_frame_has_no_duration ... ok
+test finalize::tests::parse_extracts_origin_and_video_span ... ok
+test finalize::tests::video_anchor_keeps_cfr_after_audio_leading_gap ... ok
+test finalize::tests::unit_finalize_incremental_space_budget_excludes_existing_segments ... ok
+test finalize::tests::unit_finalize_space_boundary_equal_budget_passes_one_byte_short_fails ... ok
+test finalize::tests::unit_finalize_space_estimate_is_three_copies_for_mp4 ... ok
+test finalize::tests::unit_remux_args_map_all_streams_faststart_explicit_mp4 ... ok
+test recovery::tests::recovery_old_v1_manifest_with_title_identity_still_parses ... ok
+test recovery::tests::recovery_output_stem_default_does_not_include_identity_title ... ok
+test recovery::tests::recovery_output_stem_true_keeps_sanitized_identity_title ... ok
+test finalize::tests::unit_commit_gate_cancel_wins_before_commit ... ok
+test finalize::tests::unit_commit_gate_commit_wins_then_cancel_is_too_late ... ok
+test recovery::tests::recovery_manifest_error_detail_is_redacted ... ok
+test route::tests::lifecycle_b1_tests::unit_abort_routes_cancels_all_before_wait ... ok
+test route::tests::finalize_cleanup_keeps_session_dir_when_requested ... ok
+test route::tests::lifecycle_b1_tests::unit_abort_routes_empty_ok ... ok
+test route::tests::finalize_cleanup_removes_session_dir_by_default ... ok
+test route::tests::lifecycle_b1_tests::unit_abort_routes_unresolved_outcome_not_success ... ok
+test route::tests::lifecycle_b1_tests::unit_abort_routes_cleanup_error_propagates_without_recursive_delete ... ok
+test route::tests::lifecycle_b1_tests::unit_plain_stop_promotes_latched_loss_at_entry ... ok
+test route::tests::audio_only_commit_cleanup_keeps_session_dir_when_requested ... ok
+test route::tests::audio_only_commit_cleanup_removes_session_dir_by_default ... ok
+test route::tests::lifecycle_b1_tests::unit_set_stop_notice_producer_path_promotes_latched_target_loss ... ok
+test recovery::tests::recovery_finalize_cleanup_retains_wav_only_session ... ok
+test route::tests::unit_capture_start_error_redacts_endpoint_ids_keeps_friendly_mic ... ok
+test route::tests::unit_capture_target_maps_render_endpoint_and_mic ... ok
+test route::tests::unit_drift_mixed_rates_no_false_correction ... ok
+test route::tests::unit_ready_gate_failure_wakes_waiter ... ok
+test route::tests::unit_sidecar_exit_error_classifies_diskfull_before_redaction ... ok
+test route::tests::unit_sidecar_exit_error_redacts_generic_tail ... ok
+test recovery::tests::recovery_finalize_failure_releases_occupancy_for_immediate_retry ... ok
+test route::tests::lifecycle_b1_tests::unit_stop_notice_first_write_and_region_loss_promotion ... ok
+test route::tests::lifecycle_b1_tests::unit_abort_routes_cleanup_ownership_and_foreign_reserved_path ... ok
+test route::tests::lifecycle_b1_tests::unit_on_capture_stopping_one_shot_and_late_attach ... ok
+test route::tests::unit_system_target_resolution_default_failure_is_explicit ... ok
+test route::tests::unit_system_target_resolution_keeps_two_tracks_when_ids_differ ... ok
+test route::tests::unit_system_target_resolution_pinned_uses_resolved_id_once ... ok
+test route::tests::unit_system_target_resolution_pinned_survives_default_change ... ok
+test sidecar::region_quality_tests::unit_region_probe_uses_actual_config ... ok
+test route::tests::lifecycle_b1_tests::unit_stop_notice_plain_stop_and_read_promotion ... ok
+test sidecar::region_quality_tests::unit_sidecar_encoder_options_shared_between_probe_and_pipeline ... ok
+test sidecar::region_quality_tests::unit_video_encoder_args_bitrate_ladder ... ok
+test route::tests::unit_start_session_guard_disarm_keeps_session ... ok
+test route::tests::lifecycle_b1_tests::unit_stop_notice_concurrent_first_write_serialized ... ok
+test route::tests::unit_start_session_guard_discards_unarmed_start ... ok
+test route::tests::unit_ready_gate_times_out_until_first_frame ... ok
+test finalize::tests::unit_verify_error_detail_redacts_parent_keeps_basename ... ok
+test recovery::tests::recovery_finalize_rejects_corrupt_recorded_final_and_keeps_session ... ok
+test finalize::tests::unit_finalize_cancel_before_commit_does_not_publish ... ok
+test finalize::tests::unit_finalize_mp4_insufficient_space_rejects_and_keeps_segments ... ok
+test recovery::tests::recovery_finalize_rejects_wrong_container_family_and_keeps_segment ... ok
+test recovery::tests::recovery_finalize_cleanup_keeps_session_dir_when_requested ... ok
+test recovery::tests::recovery_finalize_cleanup_removes_session_dir_by_default ... ok
+test recovery::tests::recovery_finalize_rejects_final_missing_declared_track_and_keeps_segment ... ok
+test recovery::tests::recovery_finalize_reuses_valid_existing_container_across_setting_change ... ok
+test finalize::tests::unit_finalize_container_failures_timeout ... ok
+test finalize::tests::unit_finalize_container_failures_spawn ... ok
+test finalize::tests::unit_finalize_container_failures_nonzero_exit ... ok
+test finalize::tests::unit_finalize_container_failures_verify ... ok
+test finalize::tests::unit_finalize_mkv_insufficient_space_still_commits_with_budget_log ... ok
+test finalize::tests::unit_finalize_container_failures_commit_conflict ... ok
+test finalize::tests::unit_finalize_container_success_commits_mp4 ... ok
+
+test result: ok. 62 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.49s
+
+     Running tests\epoch_mapping.rs (target\debug\deps\epoch_mapping-d71082a72344765f.exe)
+
+running 1 test
+test unit_epoch_unit_mapping ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\ffmpeg_args_snapshot.rs (target\debug\deps\ffmpeg_args_snapshot-d86312b6ea588472.exe)
+
+running 3 tests
+test unit_ffmpeg_args_audio_rate_parameterized ... ok
+test unit_ffmpeg_args_snapshot ... ok
+test unit_region_quality_bitrate_matrix ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\license_and_build_audit.rs (target\debug\deps\license_and_build_audit-359d2c7b617c4c34.exe)
+
+running 1 test
+test license_and_build_audit ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.37s
+
+     Running tests\output_naming.rs (target\debug\deps\output_naming-c787726801035853.exe)
+
+running 1 test
+test unit_output_naming ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\privacy_naming.rs (target\debug\deps\privacy_naming-ab1f69fa28faad63.exe)
+
+running 3 tests
+test output_target_name_false_omits_window_title ... ok
+test output_target_name_true_keeps_window_title ... ok
+test output_target_name_false_seq_differs ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\region_quality.rs (target\debug\deps\region_quality-d74224eaf0ba03d4.exe)
+
+running 3 tests
+test unit_non_region_quality_pinned_hd_at_core ... ok
+test unit_video_cfg_has_quality_field_default_hd ... ok
+test unit_region_quality_preserves_geometry_and_fps ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\safe_commit.rs (target\debug\deps\safe_commit-49b97e63b9209c8c.exe)
+
+running 3 tests
+test unit_session_tmp_dir_contract ... ok
+test unit_safe_commit_rejects_target_created_after_verify ... ok
+test unit_safe_commit_no_overwrite_and_verify ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+   Doc-tests sr_pipeline
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+=== cargo test -p sr-itests ===
+
+   Compiling sr-pipeline v0.1.0 (C:\Users\elvis\Documents\From MSI\git_repository\Screen_rec\crates\sr-pipeline)
+   Compiling sr-itests v0.1.0 (C:\Users\elvis\Documents\From MSI\git_repository\Screen_rec\tests\sr-itests)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 7.66s
+     Running unittests src\lib.rs (target\debug\deps\sr_itests-c484d96d58b165de.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\audio_isolation.rs (target\debug\deps\audio_isolation-35062d0b0067cd42.exe)
+
+running 6 tests
+test it_audio_application_isolated_fft ... ignored, L2锛氶渶浜や簰寮忎細璇?榛樿娓叉煋绔偣/閿佸畾 n8.1 ffplay锛坰pecs 搂4锛夈€傛樉寮忚繍琛岋細cargo test -p sr-itests --test audio_isolation -- --ignored --nocapture
+test it_audio_identity_bounded_no_host_leak ... ignored, L2锛氶渶浜や簰寮忎細璇?榛樿娓叉煋绔偣/閿佸畾 n8.1 ffplay锛坰pecs 搂4锛夈€傛樉寮忚繍琛岋細cargo test -p sr-itests --test audio_isolation -- --ignored --nocapture
+test it_audio_multitrack_ffprobe_fft ... ignored, L2锛氶渶浜や簰寮忎細璇?WGC/鍙敤缂栫爜鍣?榛樿娓叉煋绔偣锛坰pecs 搂4锛夈€傛樉寮忚繍琛岋細cargo test -p sr-itests --test audio_isolation -- --ignored --nocapture
+test it_audio_multitrack_ffprobe_fft_44100 ... ignored, L2/M15b锛?4.1k 杈撳嚭鐜囬殧绂诲瓙闆嗭紙浜や簰寮忎細璇?WGC/缂栫爜鍣?榛樿娓叉煋绔偣锛?test it_audio_multitrack_ffprobe_fft_96000 ... ignored, L2/M15b锛?6k 杈撳嚭鐜囬殧绂诲瓙闆嗭紙浜や簰寮忎細璇?WGC/缂栫爜鍣?榛樿娓叉煋绔偣锛?test it_backpressure_step_correction ... ignored, L2锛氶渶浜や簰寮忎細璇?WGC/鍙敤缂栫爜鍣?榛樿娓叉煋绔偣锛坰pecs 搂4锛夈€傛樉寮忚繍琛岋細cargo test -p sr-itests --test audio_isolation -- --ignored --nocapture
+
+test result: ok. 0 passed; 0 failed; 6 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\audio_m6.rs (target\debug\deps\audio_m6-c14d51d920304015.exe)
+
+running 4 tests
+test it_audio_device_loopback_rms ... ignored, L2锛氶渶浜や簰寮忎細璇?榛樿娓叉煋绔偣/閿佸畾 n8.1 ffplay锛坰pecs 搂4锛夈€傛樉寮忚繍琛岋細cargo test -p sr-itests --test audio_m6 it_audio_device_loopback_rms -- --ignored --nocapture
+test it_audio_multitrack_ffprobe_fft_all_tracks ... ignored, L2锛氶渶浜や簰寮忎細璇?WGC/鍙敤缂栫爜鍣?榛樿娓叉煋绔偣锛坰pecs 搂4锛夈€傛樉寮忚繍琛岋細cargo test -p sr-itests --test audio_m6 it_audio_multitrack_ffprobe_fft_all_tracks -- --ignored --nocapture
+test it_audio_only_wav_duration_and_repair ... ignored, L2锛氶渶浜や簰寮忎細璇?榛樿娓叉煋绔偣/閿佸畾 n8.1锛坰pecs 搂4锛夈€傛樉寮忚繍琛岋細cargo test -p sr-itests --test audio_m6 it_audio_only_wav_duration_and_repair -- --ignored --nocapture
+test it_mic_capture_present_or_skip ... ignored, L2锛氶渶浜や簰寮忎細璇?+ 閲囬泦锛堥害鍏嬮锛夎澶?+ 鎵０鍣ㄢ€旈害鍏嬮澹板璺緞锛堣€虫満鐜 鈫?BLOCKED锛夈€傛樉寮忚繍琛岋細cargo test -p sr-itests --test audio_m6 it_mic_capture_present_or_skip -- --ignored --nocapture
+
+test result: ok. 0 passed; 0 failed; 4 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\container.rs (target\debug\deps\container-e423f91f02e70eb7.exe)
+
+running 15 tests
+test it_abort_started_routes_real_rollback ... ignored, L2锛氶渶浜や簰寮忎細璇?+ WGC/缂栫爜鍣紱abort_started_routes锛氬厛鍏ㄥ彇娑堝啀绛夊緟/浜嬪姟褰掑睘娓呯悊/澶栭儴棰勭暀鍚嶄繚鎶?鍋滄崟鑾?hook 瑙﹀彂
+test it_batch_rollback_no_late_commit ... ignored, L2锛氶渶浜や簰寮忎細璇?+ WGC/缂栫爜鍣紱寤惰繜 remux + 绗簩璺惎鍔ㄥけ璐?鈫?鍥炴粴鍙栨秷/鏃犺繜鍒版垚鍝?test it_batch_rollback_preserves_external_reserved_placeholder ... ignored, L2锛氶渶浜や簰寮忎細璇?+ WGC/缂栫爜鍣紱澶栭儴鍗犱綅鏂囦欢 + 绗簩璺惎鍔ㄥけ璐?鈫?鍥炴粴涓嶅緱鍒犻櫎澶栭儴鏂囦欢
+test it_cancel_at_commit_boundary_no_commit ... ignored, L2锛氶渶浜や簰寮忎細璇?+ WGC/缂栫爜鍣紱鎻愪氦杈圭晫鍙栨秷 鈫?鏃犳垚鍝?鏃犱复鏃剁墿/娈典繚鐣?test it_cancel_during_remux_no_commit ... ignored, L2锛氶渶浜や簰寮忎細璇?+ WGC/缂栫爜鍣紱remux 杩涜涓彇娑?鈫?鏃犳垚鍝?鏃犱复鏃剁墿/娈典繚鐣?test it_merge_mp4_inputs ... ignored, L2锛氬獟浣撲晶锛堟棤浜や簰锛夛紱MP4+MP4銆丮P4+MKV 鈫?MKV锛堝鍣ㄦ帰娴嬫帴绾筹級
+test it_recovery_active_during_remux ... ignored, L2锛氬獟浣撲晶锛堟棤浜や簰锛夛紱remux 鏆傚仠鏃舵椿鍔ㄦ帰娴?true銆佺浜屾鏀跺熬琚嫆
+test it_recovery_container_mp4 ... ignored, L2锛氬獟浣撲晶锛堟棤浜や簰锛夛紱鎭㈠浜у嚭 MP4 瀹瑰櫒 + 鍥涙。鐜囨祦鎷疯礉 + 骞傜瓑澶嶇敤
+test it_route_container_mp4 ... ignored, L2锛氶渶浜や簰寮忎細璇?+ 娓叉煋绔偣 + WGC/缂栫爜鍣紱MP4 瀹瑰櫒鏃?闊宠建 FFT/瑙ｇ爜/娓呯悊
+test it_route_container_mp4_commit_collision ... ignored, L2锛氶渶浜や簰寮忎細璇?+ WGC/缂栫爜鍣紱鎻愪氦闃舵鍐茬獊 鈫?涓嶈鐩?鏃犳垚鍝?鍘熸淇濈暀
+test it_route_container_mp4_concurrent_reservations ... ignored, L2锛氶渶浜や簰寮忎細璇?+ WGC/缂栫爜鍣紱鍚岀鍚岀洰鏍囦袱璺?MP4 棰勭暀 + 骞跺彂鎻愪氦
+test it_route_container_mp4_endpoint_lost ... ignored, L2锛氶渶浜や簰寮忎細璇?+ 鈮? 绔偣 + WGC/缂栫爜鍣紱绔偣澶辨晥鍚?MP4 鏀跺熬
+test it_route_container_mp4_four_rates ... ignored, L2锛氶渶浜や簰寮忎細璇?+ WGC/缂栫爜鍣紱MP4 鍥涙。鐜囨祦鎷疯礉锛?4.1k/48k/88.2k/96k锛?test it_route_container_mp4_multitrack_endpoint_system ... ignored, L2锛氶渶浜や簰寮忎細璇?+ 鈮? 绔偣 + WGC/缂栫爜鍣紱澶氶煶杞?MP4锛堢鐐光墵绯荤粺 2 杞級
+test it_wait_finalized_timeout_not_cancel ... ignored, L2锛氶渶浜や簰寮忎細璇?+ WGC/缂栫爜鍣紱鏅€?wait_finalized 瓒呮椂涓嶅緱鍙栨秷褰曞埗
+
+test result: ok. 0 passed; 0 failed; 15 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\endpoint_audio.rs (target\debug\deps\endpoint_audio-2e8ab10899b7b85c.exe)
+
+running 7 tests
+test it_route_display_endpoint_plus_mic_tracks ... ignored, L2锛氶渶浜や簰寮忎細璇?+ 閲囬泦璁惧 + WGC/缂栫爜鍣紱鏃犻害鍏嬮 鈫?BLOCKED
+test it_route_display_endpoint_tracks ... ignored, L2锛氶渶浜や簰寮忎細璇?+ 鈮? 绔偣 + WGC/缂栫爜鍣紙48k/96k 杞ㄦ暟锛?test it_route_endpoint_audio_fft_nondefault_48000 ... ignored, L2锛氶渶浜や簰寮忎細璇?+ 鈮? 绔偣 + WGC/缂栫爜鍣ㄣ€俢argo test -p sr-itests --test endpoint_audio -- --ignored --nocapture --test-threads=1
+test it_route_endpoint_audio_fft_nondefault_96000 ... ignored, L2锛氶渶浜や簰寮忎細璇?+ 鈮? 绔偣 + WGC/缂栫爜鍣?test it_route_endpoint_invalid_at_start ... ignored, L2锛氶渶浜や簰寮忎細璇?+ WGC/缂栫爜鍣?test it_route_endpoint_runtime_lost_keeps_others ... ignored, L2锛氶渶浜や簰寮忎細璇?+ 鈮? 绔偣 + WGC/缂栫爜鍣紙娉ㄥ叆澶辨晥锛?test it_route_endpoint_silence_does_not_stop ... ignored, L2锛氶渶浜や簰寮忎細璇?+ WGC/缂栫爜鍣?
+test result: ok. 0 passed; 0 failed; 7 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\enum_audio.rs (target\debug\deps\enum_audio-7f0404e7f64e62c8.exe)
+
+running 1 test
+test it_list_active_audio_sources_snapshot ... ignored, L2锛氶渶浜や簰寮忎細璇?鍙敤闊抽绔偣/閿佸畾 ffplay锛坰pecs 搂4锛夈€傛樉寮忚繍琛岋細cargo test -p sr-itests --test enum_audio -- --ignored --nocapture
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\enum_targets.rs (target\debug\deps\enum_targets-3c5bf4bb3d6e3dbc.exe)
+
+running 4 tests
+test it_enum_monitors_physical ... ignored, L2锛氶渶浜や簰寮忎細璇?鐪熷疄鏄剧ず鍣紙specs 搂4锛夈€傛樉寮忚繍琛岋細cargo test -p sr-itests --test enum_targets -- --ignored --nocapture
+test it_enum_refresh_reflects_open_close ... ignored, L2锛氶渶浜や簰寮忎細璇?鐪熷疄绐楀彛锛坰pecs 搂4锛夈€傛樉寮忚繍琛岋細cargo test -p sr-itests --test enum_targets -- --ignored --nocapture
+test it_enum_uwp_cloaked_filter ... ignored, L2锛氶渶浜や簰寮忎細璇?DWM锛坰pecs 搂4锛夈€傛樉寮忚繍琛岋細cargo test -p sr-itests --test enum_targets -- --ignored --nocapture
+test it_enum_windows_lists_visible_app_name ... ignored, L2锛氶渶浜や簰寮忎細璇?鐪熷疄绐楀彛锛坰pecs 搂4锛夈€傛樉寮忚繍琛岋細cargo test -p sr-itests --test enum_targets -- --ignored --nocapture
+
+test result: ok. 0 passed; 0 failed; 4 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\m11_audio_only_recovery.rs (target\debug\deps\m11_audio_only_recovery-5c23a4c867c0b208.exe)
+
+running 2 tests
+test it_audio_only_crash_recovery ... ignored, L2锛氶渶浜や簰寮忎細璇?+ 榛樿娓叉煋绔偣锛涘疄闄呭紑褰曗啋寮烘潃鈫掗噸鎵啋鎭㈠锛圥1-3锛?test it_audio_only_recovery_child_mode ... ignored, P1-3 瀛愯繘绋嬪垎鏀紙鐢?it_audio_only_crash_recovery 浠ョ幆澧冨彉閲忚Е鍙戯級
+
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\m11_encoder_setting.rs (target\debug\deps\m11_encoder_setting-e280ffd37612f1b5.exe)
+
+running 1 test
+test it_encoder_override_is_authoritative ... ignored, L2锛氭樉寮忕紪鐮佸櫒瑕嗙洊锛圥2锛涢潪娉曞悕涓嶅緱鍥為€€ D4 閾撅級
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\m11_route_commit.rs (target\debug\deps\m11_route_commit-e20410006d5347cf.exe)
+
+running 3 tests
+test it_route_commit_collision_keeps_existing_and_segments ... ignored, L2锛氶渶浜や簰寮忎細璇?WGC/缂栫爜鍣紱鎻愪氦闃舵鍐茬獊 鈫?涓嶈鐩?鏃犲崐鎴愬搧锛圥1-4锛?test it_route_keep_segments_preserves_session_tmp ... ignored, L2锛氶渶浜や簰寮忎細璇?WGC/缂栫爜鍣紱M14 keep_segments=true 鎴愬姛鍚庝繚鐣欎細璇濈洰褰?test it_route_same_second_concurrent_safe_commit ... ignored, L2锛氶渶浜や簰寮忎細璇?WGC/缂栫爜鍣紱鍚岀鍚岀洰鏍囦袱璺苟鍙?+ 瀹夊叏鎻愪氦锛圥1-4锛?
+test result: ok. 0 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\merge.rs (target\debug\deps\merge-dc3e6fb0f31699e7.exe)
+
+running 1 test
+test it_merge_heterogeneous_multivideo_mkv ... ignored, L2锛氶渶浜や簰寮忎細璇?+ 閿佸畾 ffmpeg n8.1锛坰pecs 搂4锛夈€傛樉寮忚繍琛岋細cargo test -p sr-itests --test merge -- --ignored --nocapture
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\multi_route.rs (target\debug\deps\multi_route-79fafe5f5eff31a7.exe)
+
+running 4 tests
+test it_multi_route_single_fault_isolated ... ignored, L2锛氶渶浜や簰寮忎細璇?WGC/鍙敤缂栫爜鍣紙specs 搂4锛夈€傛樉寮忚繍琛岋細cargo test -p sr-itests --test multi_route -- --ignored --nocapture
+test it_routes_batch_start_all_or_rollback ... ignored, L2锛氶渶浜や簰寮忎細璇?WGC/鍙敤缂栫爜鍣紙specs 搂4锛夈€傛樉寮忚繍琛岋細cargo test -p sr-itests --test multi_route -- --ignored --nocapture
+test it_three_routes_stop_middle ... ignored, L2锛氶渶浜や簰寮忎細璇?WGC/鍙敤缂栫爜鍣紙specs 搂4锛夈€傛樉寮忚繍琛岋細cargo test -p sr-itests --test multi_route -- --ignored --nocapture
+test it_two_routes_isolated_stop_one ... ignored, L2锛氶渶浜や簰寮忎細璇?WGC/鍙敤缂栫爜鍣?榛樿娓叉煋绔偣锛坰pecs 搂4锛夈€傛樉寮忚繍琛岋細cargo test -p sr-itests --test multi_route -- --ignored --nocapture
+
+test result: ok. 0 passed; 0 failed; 4 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\multi_route_audio_dual.rs (target\debug\deps\multi_route_audio_dual-73891ecb304bd61e.exe)
+
+running 1 test
+test it_multi_route_audio_dual_isolated_fft ... ignored, L2锛氫袱璺悇甯︿笉鍚屽簲鐢ㄩ煶婧愶紱閫愯矾 FFT 鐩爣鍦?闈炵洰鏍団墹鈭?0dB锛圥1-2c锛?
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\probe.rs (target\debug\deps\probe-83a972af6c7bddd2.exe)
+
+running 1 test
+test it_probe_permission_matrix_injected ... ignored, L2锛氶渶浜や簰寮忎細璇濓紙鐪熷疄鎺㈡祴闈㈠惈 WGC/璁惧/缂栫爜鍣級銆傛樉寮忚繍琛岋細cargo test -p sr-itests --test probe -- --ignored --nocapture
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\recovery.rs (target\debug\deps\recovery-99b81c8bdf464cb1.exe)
+
+running 5 tests
+test it_crash_kill_matrix_recovery_state_machine ... ignored, L2锛氶渶浜や簰寮忎細璇?+ 鍙敤缂栫爜鍣?+ 閿佸畾 ffmpeg n8.1锛坰pecs 搂4锛夈€傛樉寮忚繍琛岋細cargo test -p sr-itests --test recovery -- --ignored --nocapture
+test it_fault_injection_disk_full ... ignored, L2锛氶渶浜や簰寮忎細璇?+ 鍙敤缂栫爜鍣?+ 閿佸畾 ffmpeg n8.1锛坰pecs 搂4锛夈€傛樉寮忚繍琛岋細cargo test -p sr-itests --test recovery -- --ignored --nocapture
+test it_recovery_corrupt_recorded_final_keeps_session ... ignored, L2/M15c锛氬悎鎴愭竻鍗?+ 闆跺瓧鑺傛垚鍝佸洖褰掞紙閿佸畾 ffmpeg 閫犳锛涙棤闇€缂栫爜鍣級
+test it_recovery_sample_rate_44100 ... ignored, L2/M15b锛氬悎鎴愬穿婧冩畫鐣?+ 44.1k 杈撳嚭鐜囨仮澶嶅瓙闆嗭紙閿佸畾 ffmpeg锛?test it_recovery_sample_rate_96000 ... ignored, L2/M15b锛氬悎鎴愬穿婧冩畫鐣?+ 96k 杈撳嚭鐜囨仮澶嶅瓙闆嗭紙閿佸畾 ffmpeg锛?
+test result: ok. 0 passed; 0 failed; 5 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\region_video.rs (target\debug\deps\region_video-2c10fceb5ae96070.exe)
+
+running 11 tests
+test it_region_concurrent_window ... ignored, L2锛氬尯鍩?+ 绐楀彛骞跺彂褰曞埗锛堜袱璺嫭绔嬫敹灏撅級
+test it_region_container_mp4 ... ignored, L2锛氬尯鍩熷綍鍒?MP4 鎴愬搧锛堝鍣ㄦ棌/灏哄/瑙ｇ爜锛?test it_region_cursor_pixels_on_off ... ignored, L2锛氫氦浜掑紡浼氳瘽 + 鐪熷疄鎸囬拡/鍏夋爣鍍忕礌锛涢渶鐖朵細璇濆畨鎺掑畨鍏ㄦ椂娈碉紙绉诲姩鎸囬拡鑷抽€夊尯涓ぎ骞朵繚鎸侊級
+test it_region_display_lost_keeps_others ... ignored, L2锛氬尯鍩熷け鏁堜繚鐣欏叾瀹冭矾锛圗_TARGET_LOST + notice锛涚獥鍙ｈ矾缁х画锛?test it_region_latch_interleaving ... ignored, L2锛歊EQ-24 闂╅攣浜ら敊锛坵orker 璇荤┖鈫掔敓浜ц€呴棭閿佲啋capture ended鈫掗噸璇伙紱鎴愬姛/鏀跺熬澶辫触锛?test it_region_merge ... ignored, L2锛氬紓鏋勫昂瀵稿尯鍩熸垚鍝佸悎骞讹紙杈撳嚭 MKV / 涓ゆ潯瑙嗛娴侊級
+test it_region_size_unsupported_rejects ... ignored, L2锛氱紪鐮佸櫒涓嶆敮鎸佸尯鍩熷昂瀵?鈫?鍚姩澶辫触锛堜笉缂╂斁/琛ヨ竟锛?test it_region_video_audio_modes ... ignored, L2锛氬尯鍩熼煶杞ㄧ煩闃碉紙闅旂浠呭簲鐢?鍏ㄩ煶杞ㄧ郴缁?搴旂敤/绔偣鍘婚噸/闆堕煶婧愭嫆缁濓級
+test it_region_video_recovery ... ignored, L2锛氬己鏉€鍖哄煙褰曞埗瀹夸富瀛愯繘绋?鈫?鎭㈠ 鈫?灏哄/鍏ㄩ儴娴?瑙ｇ爜姝ｇ‘
+test it_region_video_rect_48k ... ignored, L2锛氫氦浜掑紡浼氳瘽 + WGC/缂栫爜鍣紱鍖哄煙 48k 灏哄/瑁佸壀鍐呭/闈欐妗岄潰涓嶅け鏁?test it_region_video_rect_96k ... ignored, L2锛氫氦浜掑紡浼氳瘽 + WGC/缂栫爜鍣紱鍖哄煙 96k 灏哄/瑁佸壀鍐呭
+
+test result: ok. 0 passed; 0 failed; 11 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\render_endpoints.rs (target\debug\deps\render_endpoints-8788dc8f94061f9b.exe)
+
+running 2 tests
+test it_list_render_endpoints ... ignored, L2锛氶渶浜や簰寮忎細璇?+ 娓叉煋绔偣锛堟棤璁惧鏃剁┖鍒楄〃涓嶅け璐ワ級
+test it_monitor_metadata_real ... ignored, L2锛氶渶浜や簰寮忎細璇?+ 鏄剧ず鍣?+ 娓叉煋绔偣锛圖isplayConfig/CM 閾捐矾锛?
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\route.rs (target\debug\deps\route-0c9577b572549118.exe)
+
+running 5 tests
+test it_crash_kill_segments_playable ... ignored, L2锛氶渶浜や簰寮忎細璇?WGC/鍙敤缂栫爜鍣紙specs 搂4锛夈€傛樉寮忚繍琛岋細cargo test -p sr-itests --test route -- --ignored --nocapture
+test it_cursor_toggle_degrades ... ignored, L2锛氶渶浜や簰寮忎細璇?WGC/鍙敤缂栫爜鍣紙specs 搂4锛夈€傛樉寮忚繍琛岋細cargo test -p sr-itests --test route -- --ignored --nocapture
+test it_route_pipeline_mkv_valid ... ignored, L2锛氶渶浜や簰寮忎細璇?WGC/鍙敤缂栫爜鍣紙specs 搂4锛夈€傛樉寮忚繍琛岋細cargo test -p sr-itests --test route -- --ignored --nocapture
+test it_segments_finalize_concat ... ignored, L2锛氶渶浜や簰寮忎細璇?WGC/鍙敤缂栫爜鍣紙specs 搂4锛夈€傛樉寮忚繍琛岋細cargo test -p sr-itests --test route -- --ignored --nocapture
+test it_single_route_frames_nonblank ... ignored, L2锛氶渶浜や簰寮忎細璇?WGC/鍙敤缂栫爜鍣紙specs 搂4锛夈€傛樉寮忚繍琛岋細cargo test -p sr-itests --test route -- --ignored --nocapture
+
+test result: ok. 0 passed; 0 failed; 5 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\sample_rate.rs (target\debug\deps\sample_rate-6e2a1ef3374655ab.exe)
+
+running 7 tests
+test it_endpoint_mix_rate_query ... ignored, L2锛氶渶浜や簰寮忎細璇?+ 榛樿娓叉煋绔偣锛堟棤绔偣 鈫?BLOCKED锛?test it_route_sample_rate_44100 ... ignored, L2锛氶渶浜や簰寮忎細璇?WGC/缂栫爜鍣?榛樿娓叉煋绔偣銆俢argo test -p sr-itests --test sample_rate -- --ignored --nocapture --test-threads=1
+test it_route_sample_rate_88200 ... ignored, L2锛氶渶浜や簰寮忎細璇?WGC/缂栫爜鍣?榛樿娓叉煋绔偣
+test it_route_sample_rate_96000 ... ignored, L2锛氶渶浜や簰寮忎細璇?WGC/缂栫爜鍣?榛樿娓叉煋绔偣
+test it_wav_sample_rate_44100 ... ignored, L2锛氶渶浜や簰寮忎細璇?榛樿娓叉煋绔偣/缂栫爜鍣?test it_wav_sample_rate_88200 ... ignored, L2锛氶渶浜や簰寮忎細璇?榛樿娓叉煋绔偣
+test it_wav_sample_rate_96000 ... ignored, L2锛氶渶浜や簰寮忎細璇?榛樿娓叉煋绔偣
+
+test result: ok. 0 passed; 0 failed; 7 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\shot.rs (target\debug\deps\shot-c4ada372f50933b5.exe)
+
+running 4 tests
+test it_screenshot_mixed_dpi_negative_coords ... ignored, L2锛氶渶浜や簰寮忎細璇?澶氭樉绀哄櫒鎷撴墤锛坰pecs 搂4锛夈€傛樉寮忚繍琛岋細cargo test -p sr-itests --test shot -- --ignored --nocapture
+test it_screenshot_monitor_physical_size ... ignored, L2锛氶渶浜や簰寮忎細璇?鐪熷疄鏄剧ず鍣紙specs 搂4锛夈€傛樉寮忚繍琛岋細cargo test -p sr-itests --test shot -- --ignored --nocapture
+test it_screenshot_three_targets ... ignored, L2锛氶渶浜や簰寮忎細璇?鐪熷疄鏄剧ず鍣ㄤ笌绐楀彛锛坰pecs 搂4锛夈€傛樉寮忚繍琛岋細cargo test -p sr-itests --test shot -- --ignored --nocapture
+test it_screenshot_window_occluded_and_minimized_error ... ignored, L2锛氶渶浜や簰寮忎細璇?閿佸畾 ffmpeg锛坰pecs 搂4锛夈€傛樉寮忚繍琛岋細cargo test -p sr-itests --test shot -- --ignored --nocapture
+
+test result: ok. 0 passed; 0 failed; 4 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\soak.rs (target\debug\deps\soak-5f907f276d0aebd0.exe)
+
+running 1 test
+test manual_soak_two_routes_10min ... ignored, L3锛氶渶浜や簰寮忎細璇?WGC/鍙敤缂栫爜鍣?閿佸畾 ffmpeg锛涘綍鍒?620s锛坰pecs 搂4 manual_soak_two_routes_10min锛夈€傛樉寮忚繍琛岋細cargo test -p sr-itests --test soak -- --ignored --nocapture
+
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\soak_dual.rs (target\debug\deps\soak_dual-a944cc4ee5b09aac.exe)
+
+running 1 test
+test manual_soak_dual_routes_audio_10min ... ignored, L3锛? 璺?脳 620s 鍧囧甫闊抽 soak锛圥1-2b锛孯EQ-27锛?
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\sync.rs (target\debug\deps\sync-e8abc4b934838210.exe)
+
+running 2 tests
+test it_sync_content_10min ... ignored, L2/L3锛氶渶浜や簰寮忎細璇?WGC/鍙敤缂栫爜鍣?榛樿娓叉煋绔偣/閿佸畾 ffmpeg锛涘綍鍒?610s锛坰pecs 搂4 it_sync_content_10min锛夈€傛樉寮忚繍琛岋細cargo test -p sr-itests --test sync it_sync_content_10min -- --ignored --nocapture
+test it_window_resize_canvas_stable ... ignored, L2/L3锛氶渶浜や簰寮忎細璇?WGC/鍙敤缂栫爜鍣?閿佸畾 ffmpeg锛坰pecs 搂4 it_window_resize_canvas_stable锛夈€傛樉寮忚繍琛岋細cargo test -p sr-itests --test sync it_window_resize_canvas_stable -- --ignored --nocapture
+
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\sync_dual.rs (target\debug\deps\sync_dual-6c71d38dc24caef9.exe)
+
+running 5 tests
+test it_sync_dual_child_mode ... ignored, P1-2 瀛愯繘绋嬪垎鏀紙鐢?it_sync_dual_routes_content_10min 浠ョ幆澧冨彉閲忚Е鍙戯級
+test it_sync_dual_container_mp4 ... ignored, L2锛? 璺?脳 610s锛圫R_M11_DUAL_SECS 鍙缉鐭級锛孧P4 瀹瑰櫒鍚屾鍙樹綋
+test it_sync_dual_routes_content_10min ... ignored, L2锛? 璺?脳 610s锛屾瘡璺笉鍚屽簲鐢ㄩ煶棰戯紱閫愯矾鍐呭绾у悓姝ワ紙P1-2a锛孯EQ-25/26锛?test it_sync_dual_routes_content_10min_44100 ... ignored, L2锛? 璺?脳 610s锛圫R_M11_DUAL_SECS 鍙缉鐭級锛?4.1k 杈撳嚭鍙樹綋
+test it_sync_dual_routes_content_10min_96k ... ignored, L2锛? 璺?脳 610s锛圫R_M11_DUAL_SECS 鍙缉鐭級锛?6k 杈撳嚭鍙樹綋
+
+test result: ok. 0 passed; 0 failed; 5 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests sr_itests
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

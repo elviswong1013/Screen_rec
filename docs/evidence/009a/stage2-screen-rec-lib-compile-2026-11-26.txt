@@ -1,0 +1,290 @@
+﻿009A stage-2 real-worktree lib compile probe (2026-11-27, startup-cleanup fix)
+Command: cargo test -p screen-rec --lib --no-run
+Expected failure: pre-existing untracked 007 b3_tests module (not part of stage 2).
+Exit code: 101
+
+
+   Compiling screen-rec v0.1.0 (C:\Users\elvis\Documents\From MSI\git_repository\Screen_rec\src-tauri)
+error[E0432]: unresolved imports `super::NativeSnapshot`, `super::NativeTokenSnapshot`
+  --> src-tauri\src\region_border\b3_tests.rs:22:52
+   |
+22 |     BorderWindowSpec, DisposeOutcome, NativeError, NativeSnapshot, NativeTokenSnapshot, NativeWake,
+   |                                                    ^^^^^^^^^^^^^^  ^^^^^^^^^^^^^^^^^^^ no `NativeTokenSnapshot` in `region_border`
+   |                                                    |
+   |                                                    no `NativeSnapshot` in `region_border`
+
+warning: unused import: `windows_backend::WindowsBorderNative`
+    --> src-tauri\src\region_border.rs:2819:16
+     |
+2819 | pub(crate) use windows_backend::WindowsBorderNative;
+     |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+     |
+     = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+error[E0599]: no method named `commit_if_shown` found for reference `&region_border::RegionBorderManager` in the current scope
+  --> src-tauri\src\region_border\b3_tests.rs:77:13
+   |
+77 |     manager.commit_if_shown(tokens, commit)
+   |             ^^^^^^^^^^^^^^^ method not found in `&region_border::RegionBorderManager`
+
+error[E0599]: no method named `snapshot` found for reference `&std::sync::Arc<region_border::RegionBorderManager>` in the current scope
+   --> src-tauri\src\region_border\b3_tests.rs:911:36
+    |
+911 |                 let snapshot = mgr.snapshot();
+    |                                    ^^^^^^^^ method not found in `&std::sync::Arc<region_border::RegionBorderManager>`
+
+error[E0599]: no method named `snapshot` found for struct `std::sync::Arc<region_border::RegionBorderManager>` in the current scope
+    --> src-tauri\src\region_border\b3_tests.rs:1151:36
+     |
+1151 |         let snapshot = fixture.mgr.snapshot();
+     |                                    ^^^^^^^^ method not found in `std::sync::Arc<region_border::RegionBorderManager>`
+
+error[E0599]: no method named `preflight` found for reference `&std::sync::Arc<region_border::RegionBorderManager>` in the current scope
+    --> src-tauri\src\region_border\b3_tests.rs:1356:18
+     |
+1354 |               let snapshot = fixture
+     |  ____________________________-
+1355 | |                 .mgr()
+1356 | |                 .preflight()
+     | |                 -^^^^^^^^^ method not found in `&std::sync::Arc<region_border::RegionBorderManager>`
+     | |_________________|
+     |
+
+error[E0599]: no method named `preflight` found for reference `&std::sync::Arc<region_border::RegionBorderManager>` in the current scope
+    --> src-tauri\src\region_border\b3_tests.rs:1407:32
+     |
+1407 |             let admitted = mgr.preflight().expect("宸叉湁鍋ュ悍 Shown 搴斿噯鍏?);
+     |                                ^^^^^^^^^ method not found in `&std::sync::Arc<region_border::RegionBorderManager>`
+
+error[E0599]: no method named `preflight` found for reference `&std::sync::Arc<region_border::RegionBorderManager>` in the current scope
+    --> src-tauri\src\region_border\b3_tests.rs:1457:25
+     |
+1457 |             assert!(mgr.preflight().is_err(), "admission 蹇呴』椴滄柊妫€鏌?);
+     |                         ^^^^^^^^^ method not found in `&std::sync::Arc<region_border::RegionBorderManager>`
+
+error[E0599]: no method named `snapshot` found for reference `&std::sync::Arc<region_border::RegionBorderManager>` in the current scope
+    --> src-tauri\src\region_border\b3_tests.rs:1500:25
+     |
+1500 |             assert!(mgr.snapshot().pending_cleanup);
+     |                         ^^^^^^^^ method not found in `&std::sync::Arc<region_border::RegionBorderManager>`
+
+error[E0599]: no method named `commit_if_shown` found for reference `&std::sync::Arc<region_border::RegionBorderManager>` in the current scope
+    --> src-tauri\src\region_border\b3_tests.rs:1508:33
+     |
+1508 |             let non_empty = mgr.commit_if_shown(&[healthy], || {
+     |                             ----^^^^^^^^^^^^^^^ method not found in `&std::sync::Arc<region_border::RegionBorderManager>`
+
+error[E0599]: no method named `preflight` found for reference `&std::sync::Arc<region_border::RegionBorderManager>` in the current scope
+    --> src-tauri\src\region_border\b3_tests.rs:1513:25
+     |
+1513 |             assert!(mgr.preflight().is_err());
+     |                         ^^^^^^^^^ method not found in `&std::sync::Arc<region_border::RegionBorderManager>`
+
+error[E0599]: no method named `snapshot` found for reference `&std::sync::Arc<region_border::RegionBorderManager>` in the current scope
+    --> src-tauri\src\region_border\b3_tests.rs:1541:32
+     |
+1541 |             let snapshot = mgr.snapshot();
+     |                                ^^^^^^^^ method not found in `&std::sync::Arc<region_border::RegionBorderManager>`
+
+error[E0599]: no method named `preflight` found for reference `&std::sync::Arc<region_border::RegionBorderManager>` in the current scope
+    --> src-tauri\src\region_border\b3_tests.rs:1551:25
+     |
+1551 |             assert!(mgr.preflight().is_err());
+     |                         ^^^^^^^^^ method not found in `&std::sync::Arc<region_border::RegionBorderManager>`
+
+error[E0599]: no method named `snapshot` found for reference `&std::sync::Arc<region_border::RegionBorderManager>` in the current scope
+    --> src-tauri\src\region_border\b3_tests.rs:1567:57
+     |
+1567 |             assert!(soon(Duration::from_secs(2), || mgr.snapshot().dead));
+     |                                                         ^^^^^^^^ method not found in `&std::sync::Arc<region_border::RegionBorderManager>`
+
+error[E0599]: no method named `snapshot` found for reference `&std::sync::Arc<region_border::RegionBorderManager>` in the current scope
+    --> src-tauri\src\region_border\b3_tests.rs:1568:32
+     |
+1568 |             let snapshot = mgr.snapshot();
+     |                                ^^^^^^^^ method not found in `&std::sync::Arc<region_border::RegionBorderManager>`
+
+error[E0599]: no method named `preflight` found for reference `&std::sync::Arc<region_border::RegionBorderManager>` in the current scope
+    --> src-tauri\src\region_border\b3_tests.rs:1578:25
+     |
+1578 |             assert!(mgr.preflight().is_err());
+     |                         ^^^^^^^^^ method not found in `&std::sync::Arc<region_border::RegionBorderManager>`
+
+error[E0599]: no method named `snapshot` found for reference `&std::sync::Arc<region_border::RegionBorderManager>` in the current scope
+    --> src-tauri\src\region_border\b3_tests.rs:1887:32
+     |
+1887 |             let snapshot = mgr.snapshot();
+     |                                ^^^^^^^^ method not found in `&std::sync::Arc<region_border::RegionBorderManager>`
+
+error[E0599]: no method named `snapshot` found for reference `&std::sync::Arc<region_border::RegionBorderManager>` in the current scope
+    --> src-tauri\src\region_border\b3_tests.rs:1902:57
+     |
+1902 |             assert!(soon(Duration::from_secs(2), || mgr.snapshot().dead));
+     |                                                         ^^^^^^^^ method not found in `&std::sync::Arc<region_border::RegionBorderManager>`
+
+error[E0599]: no method named `snapshot` found for reference `&std::sync::Arc<region_border::RegionBorderManager>` in the current scope
+    --> src-tauri\src\region_border\b3_tests.rs:1903:32
+     |
+1903 |             let snapshot = mgr.snapshot();
+     |                                ^^^^^^^^ method not found in `&std::sync::Arc<region_border::RegionBorderManager>`
+
+error[E0599]: no method named `snapshot` found for reference `&std::sync::Arc<region_border::RegionBorderManager>` in the current scope
+    --> src-tauri\src\region_border\b3_tests.rs:1964:51
+     |
+1964 |             let diag_before = token_snapshot(&mgr.snapshot(), diagnosed)
+     |                                                   ^^^^^^^^ method not found in `&std::sync::Arc<region_border::RegionBorderManager>`
+
+error[E0599]: no method named `preflight` found for struct `std::sync::Arc<region_border::RegionBorderManager>` in the current scope
+    --> src-tauri\src\region_border\b3_tests.rs:1976:68
+     |
+1976 |                 .spawn_preflight("preflight", move || mgr_for_call.preflight());
+     |                                                                    ^^^^^^^^^ method not found in `std::sync::Arc<region_border::RegionBorderManager>`
+
+error[E0599]: no method named `preflight` found for reference `&std::sync::Arc<region_border::RegionBorderManager>` in the current scope
+    --> src-tauri\src\region_border\b3_tests.rs:1996:25
+     |
+1996 |             assert!(mgr.preflight().is_ok(), "follow-up success barrier");
+     |                         ^^^^^^^^^ method not found in `&std::sync::Arc<region_border::RegionBorderManager>`
+
+error[E0599]: no method named `snapshot` found for reference `&std::sync::Arc<region_border::RegionBorderManager>` in the current scope
+    --> src-tauri\src\region_border\b3_tests.rs:2002:32
+     |
+2002 |             let snapshot = mgr.snapshot();
+     |                                ^^^^^^^^ method not found in `&std::sync::Arc<region_border::RegionBorderManager>`
+
+error[E0599]: no method named `preflight` found for struct `std::sync::Arc<region_border::RegionBorderManager>` in the current scope
+    --> src-tauri\src\region_border\b3_tests.rs:2036:63
+     |
+2036 |                 .spawn_preflight("preflight-a", move || mgr_a.preflight());
+     |                                                               ^^^^^^^^^ method not found in `std::sync::Arc<region_border::RegionBorderManager>`
+
+error[E0599]: no method named `preflight` found for struct `std::sync::Arc<region_border::RegionBorderManager>` in the current scope
+    --> src-tauri\src\region_border\b3_tests.rs:2039:63
+     |
+2039 |                 .spawn_preflight("preflight-b", move || mgr_b.preflight());
+     |                                                               ^^^^^^^^^ method not found in `std::sync::Arc<region_border::RegionBorderManager>`
+
+error[E0599]: no method named `snapshot` found for reference `&std::sync::Arc<region_border::RegionBorderManager>` in the current scope
+    --> src-tauri\src\region_border\b3_tests.rs:2059:32
+     |
+2059 |             let snapshot = mgr.snapshot();
+     |                                ^^^^^^^^ method not found in `&std::sync::Arc<region_border::RegionBorderManager>`
+
+error[E0599]: no method named `preflight` found for reference `&std::sync::Arc<region_border::RegionBorderManager>` in the current scope
+    --> src-tauri\src\region_border\b3_tests.rs:2080:25
+     |
+2080 |             assert!(mgr.preflight().is_ok());
+     |                         ^^^^^^^^^ method not found in `&std::sync::Arc<region_border::RegionBorderManager>`
+
+error[E0599]: no method named `snapshot` found for reference `&std::sync::Arc<region_border::RegionBorderManager>` in the current scope
+    --> src-tauri\src\region_border\b3_tests.rs:2377:21
+     |
+2377 |                 mgr.snapshot().tokens.iter().any(|entry| entry.token == t2)
+     |                     ^^^^^^^^ method not found in `&std::sync::Arc<region_border::RegionBorderManager>`
+
+error[E0599]: no method named `invalidate` found for reference `&std::sync::Arc<region_border::RegionBorderManager>` in the current scope
+    --> src-tauri\src\region_border\b3_tests.rs:2413:21
+     |
+2413 |                 mgr.invalidate(token);
+     |                     ^^^^^^^^^^ method not found in `&std::sync::Arc<region_border::RegionBorderManager>`
+
+error[E0599]: no method named `invalidate` found for reference `&std::sync::Arc<region_border::RegionBorderManager>` in the current scope
+    --> src-tauri\src\region_border\b3_tests.rs:2504:17
+     |
+2504 |             mgr.invalidate(invalidated);
+     |                 ^^^^^^^^^^ method not found in `&std::sync::Arc<region_border::RegionBorderManager>`
+
+error[E0599]: no method named `commit_if_shown` found for reference `&std::sync::Arc<region_border::RegionBorderManager>` in the current scope
+    --> src-tauri\src\region_border\b3_tests.rs:2506:32
+     |
+2506 |             let rejected = mgr.commit_if_shown(&[invalidated], || {
+     |                            ----^^^^^^^^^^^^^^^ method not found in `&std::sync::Arc<region_border::RegionBorderManager>`
+
+error[E0599]: no method named `commit_if_shown` found for reference `&std::sync::Arc<region_border::RegionBorderManager>` in the current scope
+    --> src-tauri\src\region_border\b3_tests.rs:2523:32
+     |
+2523 |             let accepted = mgr.commit_if_shown(&[healthy], || {
+     |                            ----^^^^^^^^^^^^^^^ method not found in `&std::sync::Arc<region_border::RegionBorderManager>`
+
+error[E0599]: no method named `commit_if_shown` found for reference `&std::sync::Arc<region_border::RegionBorderManager>` in the current scope
+    --> src-tauri\src\region_border\b3_tests.rs:2529:29
+     |
+2529 |             let mixed = mgr.commit_if_shown(&[healthy, invalidated], || {
+     |                         ----^^^^^^^^^^^^^^^ method not found in `&std::sync::Arc<region_border::RegionBorderManager>`
+
+error[E0599]: no method named `invalidate` found for reference `&std::sync::Arc<region_border::RegionBorderManager>` in the current scope
+    --> src-tauri\src\region_border\b3_tests.rs:2539:17
+     |
+2539 |             mgr.invalidate(borrowed);
+     |                 ^^^^^^^^^^ method not found in `&std::sync::Arc<region_border::RegionBorderManager>`
+
+error[E0599]: no method named `commit_if_shown` found for reference `&std::sync::Arc<region_border::RegionBorderManager>` in the current scope
+    --> src-tauri\src\region_border\b3_tests.rs:2541:41
+     |
+2541 |             let rejected_borrowed = mgr.commit_if_shown(&[borrowed], || {
+     |                                     ----^^^^^^^^^^^^^^^ method not found in `&std::sync::Arc<region_border::RegionBorderManager>`
+
+error[E0599]: no method named `snapshot` found for reference `&std::sync::Arc<region_border::RegionBorderManager>` in the current scope
+    --> src-tauri\src\region_border\b3_tests.rs:2570:32
+     |
+2570 |             let snapshot = mgr.snapshot();
+     |                                ^^^^^^^^ method not found in `&std::sync::Arc<region_border::RegionBorderManager>`
+
+error[E0599]: no method named `snapshot` found for reference `&std::sync::Arc<region_border::RegionBorderManager>` in the current scope
+    --> src-tauri\src\region_border\b3_tests.rs:2599:41
+     |
+2599 |             assert!(token_snapshot(&mgr.snapshot(), t)
+     |                                         ^^^^^^^^ method not found in `&std::sync::Arc<region_border::RegionBorderManager>`
+
+error[E0599]: no method named `snapshot` found for reference `&std::sync::Arc<region_border::RegionBorderManager>` in the current scope
+    --> src-tauri\src\region_border\b3_tests.rs:2625:41
+     |
+2625 |             assert!(token_snapshot(&mgr.snapshot(), t)
+     |                                         ^^^^^^^^ method not found in `&std::sync::Arc<region_border::RegionBorderManager>`
+
+error[E0599]: no method named `preflight` found for reference `&std::sync::Arc<region_border::RegionBorderManager>` in the current scope
+    --> src-tauri\src\region_border\b3_tests.rs:2648:25
+     |
+2648 |             assert!(mgr.preflight().is_err());
+     |                         ^^^^^^^^^ method not found in `&std::sync::Arc<region_border::RegionBorderManager>`
+
+error[E0599]: no method named `snapshot` found for reference `&std::sync::Arc<region_border::RegionBorderManager>` in the current scope
+    --> src-tauri\src\region_border\b3_tests.rs:2651:41
+     |
+2651 |             assert!(token_snapshot(&mgr.snapshot(), t)
+     |                                         ^^^^^^^^ method not found in `&std::sync::Arc<region_border::RegionBorderManager>`
+
+error[E0599]: no method named `snapshot` found for reference `&std::sync::Arc<region_border::RegionBorderManager>` in the current scope
+    --> src-tauri\src\region_border\b3_tests.rs:2674:32
+     |
+2674 |             let snapshot = mgr.snapshot();
+     |                                ^^^^^^^^ method not found in `&std::sync::Arc<region_border::RegionBorderManager>`
+
+error[E0599]: no method named `snapshot` found for reference `&std::sync::Arc<region_border::RegionBorderManager>` in the current scope
+    --> src-tauri\src\region_border\b3_tests.rs:2692:32
+     |
+2692 |             let snapshot = mgr.snapshot();
+     |                                ^^^^^^^^ method not found in `&std::sync::Arc<region_border::RegionBorderManager>`
+
+error[E0599]: no method named `invalidate` found for reference `&std::sync::Arc<region_border::RegionBorderManager>` in the current scope
+    --> src-tauri\src\region_border\b3_tests.rs:2732:17
+     |
+2732 |             mgr.invalidate(t);
+     |                 ^^^^^^^^^^ method not found in `&std::sync::Arc<region_border::RegionBorderManager>`
+
+error[E0599]: no method named `snapshot` found for reference `&std::sync::Arc<region_border::RegionBorderManager>` in the current scope
+    --> src-tauri\src\region_border\b3_tests.rs:2736:41
+     |
+2736 |             assert!(token_snapshot(&mgr.snapshot(), t)
+     |                                         ^^^^^^^^ method not found in `&std::sync::Arc<region_border::RegionBorderManager>`
+
+error[E0599]: no method named `snapshot` found for reference `&std::sync::Arc<region_border::RegionBorderManager>` in the current scope
+    --> src-tauri\src\region_border\b3_tests.rs:2762:32
+     |
+2762 |             let snapshot = mgr.snapshot();
+     |                                ^^^^^^^^ method not found in `&std::sync::Arc<region_border::RegionBorderManager>`
+
+Some errors have detailed explanations: E0432, E0599.
+For more information about an error, try `rustc --explain E0432`.
+warning: `screen-rec` (lib test) generated 1 warning
+error: could not compile `screen-rec` (lib test) due to 44 previous errors; 1 warning emitted

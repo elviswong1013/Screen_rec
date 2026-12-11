@@ -41,8 +41,9 @@
   - **录制任务区**（条件出现，位于配置区上方）：卡片网格 + 「全部停止」。
     保留配置区可继续操作，以支持多路录制期间追加新一路（AC-3）。
   - 配置区双栏：左=目标（窗口/显示器页签、搜索、刷新）；右=录制配置
-    （画布、帧率、光标、音轨模式、音源、输出目录）。`≤940px` 折为单栏。
-  - 底部吸底开始栏：当前选择摘要（目标数 · 画布 · fps · 音轨模式）+ 开始按钮。
+    （画布、帧率、区域画质[仅区域]、光标、范围边框[仅区域]、音轨模式、音源、输出目录）。`≤940px` 折为单栏。
+  - 底部吸底开始栏：当前选择摘要（目标数 · 区域尺寸/画质或窗口/显示器画布 · fps · 光标/边框 · 音轨模式）+ 开始按钮；
+    短摘要不展示 token、revision 等协议细节。
 - **截图视图**：显示器 / 窗口 / 区域三卡片 + 本次会话截图记录列表。
 - **合并视图**：左=输入文件（勾选 + 手动添加路径 + 合并顺序角标）；右=输出路径与进度。
 - **设置视图**：单栏表单（输出目录、默认帧率、分段时长、默认音轨模式、麦克风设备、编码器、光标、保留原始分段、文件名包含窗口标题）。
@@ -88,7 +89,15 @@ starting → recording → stopping → done(=finalized)
 
 - 卡片呈现：目标名、类型图标、状态徽标、计时（等宽 hh:mm:ss）、每音轨一条电平表、
   错误框（错误码+说明）、完成后成品路径（多文件逐行）、操作按钮（停止 / 移除）。
+  区域卡另以一行 muted 元信息展示权威 `region_recording` 中的冻结配置与边框状态；缺元数据时不从当前 `cfg` 反推。
+- `border_error` 是独立的边框诊断，`capture_warning` 是可能受影响视频路（包括非区域路）的 sticky 警告；
+  两者均在卡片正文后、操作按钮前呈现，跨终态与本进程内 UI 重载保留，不能用后到的缺字段事件清除。
+- 非终态 `capture_warning` 只加警告文本，不调用 `applyRouteError`，不改变录制/完成状态、徽标或卡片错误样式；
+  `border_error` 本身也不决定生命周期，路由状态仍由权威状态/停止首因推进。
 - 错误不阻断卡片生命周期展示：错误徽标+错误框保留，同时状态继续推进（优雅停止语义）。
+- 快照、路状态/诊断/终态事件、未知路 pending 缓存与启动回包重绑共用每路 `revision` 合并规则：
+  同状态也合并较新元数据；拒绝较旧 revision，相同 revision 幂等且缺字段不清除诊断；旧无 revision 数据不得覆盖已版本化元数据。
+  保留终态护栏，旧 `shown` 不得复活，其他路警告不得把 active/done 卡变成 failed。
 
 ### 3.3 恢复横幅
 
@@ -109,6 +118,46 @@ starting → recording → stopping → done(=finalized)
 浏览器 mock 中覆盖层作用于应用窗口（CSS 像素）；真实环境由后端全屏覆盖层实现同一交互，
 坐标映射到物理像素并支持跨显示器/负坐标（REQ-6/8）。
 
+### 3.5 区域录制配置与运行呈现（007）
+
+**配置区**（`ui/app.js` `renderConfig()`）保持现有 field/check-row/hint，不增加面板或图标：
+
+1. 保留“输出画布 / 帧率”行。存在区域目标时，在其下显示：
+   「区域尺寸由选区决定：{w} × {h} 物理像素（向下取偶）；‘输出画布’不影响区域录制，不缩放、不补边。」
+2. 区域尺寸提示下放**区域画质**下拉：`标准（6 Mbps）` / `高清（12 Mbps）` / `高质量（20 Mbps）`，
+   值分别为 `standard` / `hd` / `high`，默认 `hd`。提示：「只调整编码质量，不改变区域尺寸；帧率单独设置。」
+3. 保留唯一 `cfg-cursor`，继续写入所有视频路的 `video.cursor`，不添加区域专用开关；本批各视频目标共用该值，
+   默认值仍来自 Settings。区域提示：「关闭时不录入指针，不影响桌面鼠标。」
+4. 光标后新增**显示录制范围边框**复选框，默认关闭。提示：「沿实际选区显示；不会录入视频，不拦截鼠标，也不抢占焦点。」
+   这是实现必须满足的承诺；无法保证捕获排除时不得展示边框或伪报成功。
+5. 画质与边框仅在存在区域目标时显示，只通过区域路由的 `region_options: { quality, show_border }` 生效；
+   非区域请求省略该对象。两项只在会话内保存，不扩展 Settings。每路启动后冻结画质、fps、cursor、边框选项，
+   之后修改配置只影响新路由，不改动在录卡片。
+
+**开始摘要**继续由 `buildStartPlan()` 从同一启动计划生成 DTO、短/详细摘要和签名：
+
+- 区域短摘要示例：「区域 1280 × 720 · 高清 · 30 fps · 光标：开 · 范围边框：开 · 隔离」。
+- 混合目标须分别写「窗口/显示器画布 1920 × 1080」与「区域 1280 × 720 / 高清」，不将画布或画质跨作用域描述。
+- 详细摘要补充「区域输出为最终物理尺寸；画质只调整编码质量；帧率与光标为本批视频路共用配置」。
+- 画质、边框、cursor、fps 均进入签名；配置变化使已展开的确认失效。短摘要保持一行可省略，不塞入诊断或协议字段。
+
+**在录/终态卡片**只展示快照或事件提供的实际 `region_recording: { rect, quality, fps, cursor, border, border_error? }`：
+区域物理尺寸、画质、fps、光标和边框状态以一行 muted 元信息呈现，终态也保留启动配置。边框状态文案为
+`off → 范围边框：关闭`、`shown → 范围边框：显示中`、`closed → 范围边框：已关闭`、
+`unavailable → 范围边框：异常关闭`。旧快照缺少该字段时不宣称边框显示中，UI 重载不创建边框。
+
+**诊断呈现**不新增独立面板：
+
+- 所属路的 `border_error` 作为独立错误诊断保留，不覆盖 `error` / `stop_notice`；文案据实说明边框已异常关闭及检查成品。
+- `capture_warning` 在每张受影响视频卡（含窗口/显示器卡）正文后显示一条紧凑警告：
+  「E_REGION_BORDER_LOST：范围边框异常，本次录制可能受影响，请检查成品。」
+  active 与 done 均保留原状态，不显示“录制不受影响”，也不承诺故障前内容未受污染。
+- 同类诊断每张卡最多一块文本，不展示来源 token；存储与 revision 合并不因视觉去重而丢失独立字段。
+
+**原生范围边框**不属于 WebView 卡片或框选层：使用 Win32 原生空心细框，现有强调色、1–2 物理像素、
+无填充/文字/动画，几何锚定实际取偶 crop；无激活、无任务栏按钮、不接受键盘焦点、全窗口鼠标穿透。
+不得复用可交互的 `region.html` / `region.js`，也不得把框线画在选区外代替捕获排除。
+
 ## 4. 命令映射（契约定稿：docs/milestones/m9-commands-report.md）
 
 命名规则：顶层参数 camelCase（`routeId`/`sessionId`/`outputDir`），对象内部字段 snake_case
@@ -118,7 +167,7 @@ starting → recording → stopping → done(=finalized)
 |---|---|---|
 | 启动加载 | `get_settings` / `list_audio_devices` / `probe_capabilities` / `recover_sessions` / `list_targets` | 顺序容错，单个失败仅 toast；probe 在 api.js 归一化（`init_ok→available`、`mic_privacy:bool→mic_ok`、`canvas_limits.max_width→max_w`），UI 不直接依赖后端字段名 |
 | 刷新按钮 / Ctrl+R | `list_targets` + `list_audio_sources` | 骨架屏；清理已消失目标的选中态；音源条目含 `created_at_unix_ms`（REQ-14 身份校验必需） |
-| 开始录制（录屏） | `start_routes({routes})` | 每选中目标一路；全成功或回滚 |
+| 开始录制（录屏） | `start_routes({routes})` | 每选中目标一路；全成功或回滚。区域路携带 `region_options:{quality,show_border}`，所有视频路沿用 `video.cursor`；`stripUiMeta` 只剥离 `_ui_*`，不得丢弃正式字段 |
 | 开始录音（纯录音） | `start_audio_only({sources, outputDir})` | 一次调用 N 源 → N 个共享 handle 的 route id（任一停止即整组停止）；UI 按 sources 顺序把 route_ids 映射为每源一张卡片 |
 | 卡片「停止」 | `stop_route({routeId})` | 返回 `{requested}`；成品经事件 |
 | 「全部停止」 | `stop_all()` | 返回 `{requested: [...]}` |
@@ -126,7 +175,7 @@ starting → recording → stopping → done(=finalized)
 | 开始合并 | `merge_recordings({paths, out})` | ≥2 输入；**无进度事件**（§8-3），UI 用不定态进度条 |
 | 恢复横幅 | `recover_sessions` / `finalize_session({sessionId})` / `discard_session({sessionId})` | 见 §3.3 |
 | 设置保存 | `set_settings({settings})` | 前端先做空值/范围校验 |
-| 事件流 | `subscribe({channel})` → 立即返回 `StateSnapshot {routes:[{id,state,final_path}], recovery:[SessionOut]}` | api.js 把快照以 `_snapshot` 事件转交 UI 重建卡片（快照无目标名/音轨标签，重建卡片以 route id 为名） |
+| 事件流 | `subscribe({channel})` → 立即返回 `StateSnapshot {routes:[RouteStateOut], recovery:[SessionOut]}`；另接收 `capture_warning` 非终态事件 | api.js 把快照以 `_snapshot` 事件转交 UI；`RouteStateOut` 可携带 `revision`、`region_recording`（含独立 `border_error`）与 sticky `capture_warning`。快照无目标名/音轨标签时以 route id 为名，不从当前 cfg 补造在录配置 |
 
 **后端校验在前端的预检**（避免整批回滚）：
 - `isolated` 不得含 `system` 音源（`E_INVALID_AUDIO_PLAN`）→ 显示器目标一律按 `all_tracks`
@@ -147,7 +196,8 @@ starting → recording → stopping → done(=finalized)
   UI 以 `applyRouteState` 映射（finalized→done）；卡片保留 finalizing 渲染以兼容未来扩展。
 - `route_error` 为终态事件；若随后仍来 `route_finalized`（保留内容的优雅停止），以 finalize 为准，
   错误框保留展示。
-- 区域录制（`kind:"region"` 的 RouteConfig）后端未实现（§8-2）→ UI 不提供区域录制入口，区域仅用于截图。
+- 区域录制控制与状态扩展见 §3.5；旧快照没有 `region_recording` / `revision` 时按兼容规则保留现有卡片，
+  不用当前配置补造实际启动元数据。
 
 ## 5. 空态 / 错误态 / 加载态
 
@@ -160,6 +210,9 @@ starting → recording → stopping → done(=finalized)
 | 环回不可用 / 麦克风权限拒绝 | 警告提示条 + 对应控件禁用，其余能力可用（AC-8） |
 | 应用音源为空（全音轨/纯录音） | 「当前没有正在发声的应用」 |
 | 录制卡片 | starting（准备中）/ finalizing（进度条）/ 错误框 / 完成路径 各有专态 |
+| 边框准备或显示失败 | 启动 toast：`E_REGION_BORDER_UNAVAILABLE：无法安全显示范围边框，本次录制未开始；请关闭该选项后重试`；保留选择与配置，清理确认前不伪报可重试 |
+| 录制中边框健康失效 | 所属路边框为 `unavailable`，保留独立 `border_error` 并按权威停止首因收尾；其他可能受影响视频路仅显示 sticky `capture_warning`，不自动停止或转为 failed |
+| 边框诊断跨终态/重载 | 完成卡仍保留检查成品提示；本进程内 UI 重载由快照恢复，缺失字段不清空已有诊断，不从当前开关重建状态 |
 | 截图记录 / 合并候选为空 | 空态 + 引导（手动添加路径） |
 | 命令失败 | toast（错误，保留 6.5s 若含路径）+ 原控件恢复可点；恢复操作失败保留横幅可重试 |
 | 合并失败 | 面板内错误条（明示输入文件已保留）+ toast |

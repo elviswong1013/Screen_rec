@@ -245,7 +245,42 @@ function runCase(testCase) {
   return { id: testCase.id, ok: steps.every((s) => s.ok), steps };
 }
 
+// Dynamic receiver-copy assertion: mutate each caller-owned array after the
+// callback and prove the recorded log did not change. This is deliberately
+// outside the JSON report, so the frozen ten trajectories remain byte-identical.
+function verifyReceiverCopies() {
+  const clock = { now: 10112 };
+  const log = {
+    req: [],
+    flow: [],
+    returns: [],
+    stopHeld: [],
+    okReply: [],
+    writes: [],
+    sawVideoWrite: false,
+    published: [],
+    requested: [],
+  };
+  const receivers = createReceivers(clock, log, () => ({}));
+
+  const publishedIds = ["r0"];
+  receivers.onPublish(publishedIds, "recording");
+  publishedIds[0] = "mutated";
+  if (log.published[0][1][0] !== "r0") {
+    throw new Error("onPublish log changed after caller mutated routeIds");
+  }
+
+  const stopIds = ["r1"];
+  receivers.onStopScan(stopIds);
+  stopIds[0] = "mutated";
+  if (log.requested[0][1][0] !== "r1") {
+    throw new Error("onStopScan log changed after caller mutated routeIds");
+  }
+  console.log("PASS RECEIVER-COPY");
+}
+
 function main() {
+  verifyReceiverCopies();
   const root = repoRootFromArgv1();
   const expectedPaths = [
     path.join(root, "docs", "spikes", "009a-startup-model", "expected-v4", "observations.json"),

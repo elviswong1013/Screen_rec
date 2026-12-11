@@ -1,7 +1,7 @@
 {
   "head": "5eb6338d385ab2c310f9b9d395e817351a1b1785",
   "head_note": "Spike-start HEAD, not the current HEAD.",
-  "note": "Spike 009a-startup-model baseline: SHA256 of every existing file the spike must leave byte-identical (24 spec/source/tool files, every sr-itests source file, and every tracked file the user had already modified), plus a digest over the whole git-visible tree. AC-10 compares against this table. The authorized 2026-11-26 stage-1 documentation closure intentionally updated specs/009a-source-aspect-output.md and docs/reviews/009a-milestone-a-contract-migration-proposal-2026-11-24.md; their current bytes/sha256 and the tree digest supersede the earlier freeze for those two files only. Authorization evidence: docs/evidence/009a/follow-up-plan-2026-11-25-approved.md, copied from the user-approved follow-up plan.",
+  "note": "Spike 009a-startup-model baseline: SHA256 of every existing file the spike must leave byte-identical (24 spec/source/tool files, every sr-itests source file, and every tracked file the user had already modified), plus a digest over the whole git-visible tree. AC-10 compares against this table. The authorized 2026-11-26 stage-1 documentation closure intentionally updated specs/009a-source-aspect-output.md and docs/reviews/009a-milestone-a-contract-migration-proposal-2026-11-24.md; their current bytes/sha256 and the tree digest supersede the earlier freeze for those two files only. The stage-2 implementation separately superseded src-tauri/src/commands.rs under docs/evidence/009a/stage2-implementation-approval-2026-11-26.md; later acceptance-driven reworks (D_READY/publication/rollback, then START-07 ordering and interleaving tests) superseded src-tauri/src/commands.rs and crates/sr-pipeline/src/route.rs under docs/evidence/009a/stage2-ac-revision-2026-11-26.md. All supersessions are recorded in baseline_history. Authorization evidence: docs/evidence/009a/follow-up-plan-2026-11-25-approved.md, copied from the user-approved follow-up plan.",
   "file_count": 61,
   "files": {
     "crates/sr-capture/src/canvas.rs": {
@@ -49,8 +49,8 @@
       "sha256": "45472A60E55C9408896FD518DAEBA045F7D9D7801B0F37015218AA64B8A7F095"
     },
     "crates/sr-pipeline/src/route.rs": {
-      "bytes": 179865,
-      "sha256": "12BF3306101D39967F68C3FC9247E5520052CB82BB5C7E6BD9C4AB5808DB1377"
+      "bytes": 190096,
+      "sha256": "AE79103CAEC5BD3D8476B32BF3E4FD23FD28021BBA2D1A04BA520893F70D702F"
     },
     "crates/sr-pipeline/src/sidecar.rs": {
       "bytes": 30305,
@@ -109,8 +109,8 @@
       "sha256": "7A7530EC6F04B1DC07E049257053352771F3F18CC9C96765328F4ED2D83D208D"
     },
     "src-tauri/src/commands.rs": {
-      "bytes": 127819,
-      "sha256": "0BD18171856E5A975F0E5E39C92BF88E75401CCBA7068BA7701F5EBB375F2DEA"
+      "bytes": 139802,
+      "sha256": "63E536B64E43466F7968E747573DE227B0936887720B40DA702F84DC1988D72E"
     },
     "src-tauri/src/lib.rs": {
       "bytes": 28930,
@@ -284,12 +284,128 @@
           "file_count": 621,
           "digest": "02A24F81A87F07F409663EE9884622E6F63CD7393489C60442213B861B3F098F"
         }
+      },
+      {
+        "at": "2026-11-26",
+        "scope": "Only src-tauri/src/commands.rs",
+        "reason": "stage-2 four-point startup-contract implementation; the same file delta also carries pre-existing uncommitted 007 region-option changes, which this stage neither authored nor reverted",
+        "authorization": {
+          "path": "docs/evidence/009a/stage2-implementation-approval-2026-11-26.md",
+          "bytes": 1031,
+          "sha256": "0F250DC6B739DF08600C20CBC53EA40A6984FF7A26E1BF8511987F7FAF3FE43E"
+        },
+        "files": {
+          "src-tauri/src/commands.rs": {
+            "bytes": 127819,
+            "sha256": "0BD18171856E5A975F0E5E39C92BF88E75401CCBA7068BA7701F5EBB375F2DEA"
+          }
+        },
+        "tree_digest": {
+          "file_count": 629,
+          "digest": "7321457530E8902037132112CC851E5CA2378C6296E970EBF9C5782D8E5C5A57"
+        }
+      },
+      {
+        "at": "2026-11-26",
+        "scope": "src-tauri/src/commands.rs and crates/sr-pipeline/src/route.rs (AC1/AC2 rework)",
+        "reason": "D_READY readiness gate, commit-failure rollback, and state-publication serialization after acceptance rejection; both file deltas also carry pre-existing uncommitted 007 changes, which this stage neither authored nor reverted",
+        "authorization": {
+          "path": "docs/evidence/009a/stage2-ac-revision-2026-11-26.md",
+          "bytes": 4760,
+          "sha256": "DC784C3F48472891AAADD23B1F76ABEC2CB8E34D3444DF562F24E9E70E089078"
+        },
+        "files": {
+          "src-tauri/src/commands.rs": {
+            "bytes": 133364,
+            "sha256": "9AF4471708D5140FC8E5C031844DE5935495EFDB1E1B42BE39C9FF655716FD98"
+          },
+          "crates/sr-pipeline/src/route.rs": {
+            "bytes": 179865,
+            "sha256": "12BF3306101D39967F68C3FC9247E5520052CB82BB5C7E6BD9C4AB5808DB1377"
+          }
+        },
+        "tree_digest": {
+          "file_count": 634,
+          "digest": "146FA3DA6A345306A57C777FE07772130C044565C21775E6713ADFC2DBEBE8C0"
+        }
+      },
+      {
+        "at": "2026-11-27",
+        "scope": "src-tauri/src/commands.rs and crates/sr-pipeline/src/route.rs (START-07 ordering and publication interleaving rework)",
+        "reason": "video first fresh write now precedes a0 connection; deterministic start-vs-stop publication interleaving test; commit-failure handle recovery by non-shared invariant; both file deltas still carry pre-existing uncommitted 007 changes",
+        "authorization": {
+          "path": "docs/evidence/009a/stage2-ac-revision-2026-11-26.md",
+          "bytes": 4760,
+          "sha256": "DC784C3F48472891AAADD23B1F76ABEC2CB8E34D3444DF562F24E9E70E089078"
+        },
+        "files": {
+          "src-tauri/src/commands.rs": {
+            "bytes": 136329,
+            "sha256": "6834355ACB88EE7C38CEA1DE9BAE143E88EEFBFE85FC41EB0E409047AE3E75E4"
+          },
+          "crates/sr-pipeline/src/route.rs": {
+            "bytes": 184593,
+            "sha256": "33A98AA299F4EA04ECD715F41C8975C8E82DF0DB1A4640CB7919F4209CBCC996"
+          }
+        },
+        "tree_digest": {
+          "file_count": 635,
+          "digest": "E51AC457830707F764BE46F56CAF1A5942328AEBD73510C59F0D5010C385992F"
+        }
+      },
+      {
+        "at": "2026-11-27",
+        "scope": "src-tauri/src/commands.rs and crates/sr-pipeline/src/route.rs (per-track START-07, interleaving test, failed-start cleanup)",
+        "reason": "per-track audio connect/start/first-write ordering; deterministic start-vs-stop interleaving test with negative control; failed-start session directory cleanup; both file deltas still carry pre-existing uncommitted 007 changes",
+        "authorization": {
+          "path": "docs/evidence/009a/stage2-ac-revision-2026-11-26.md",
+          "bytes": 4760,
+          "sha256": "DC784C3F48472891AAADD23B1F76ABEC2CB8E34D3444DF562F24E9E70E089078"
+        },
+        "files": {
+          "src-tauri/src/commands.rs": {
+            "bytes": 139408,
+            "sha256": "49B44D849D99DDE42E478B4D5659CAEF722A2CFFD22C4EA47CE19294FF943AD3"
+          },
+          "crates/sr-pipeline/src/route.rs": {
+            "bytes": 184553,
+            "sha256": "525BBAC4762B75DA7BE96221507147829D9FC50CFCAD031134EA6E6656082FFB"
+          }
+        },
+        "tree_digest": {
+          "file_count": 635,
+          "digest": "9F0652E4DBD0F3F144D85D036D5EF5ABF6D3DAEEAF15520DCE99DF996E3513A3"
+        }
+      },
+      {
+        "at": "2026-11-27",
+        "scope": "src-tauri/src/commands.rs and crates/sr-pipeline/src/route.rs (startup cleanup guard)",
+        "reason": "StartSessionGuard discards the session directory on every unsuccessful return after creation; audio writer spawn failure explicitly stops prior resources; guard drop/disarm tests added",
+        "authorization": {
+          "path": "docs/evidence/009a/stage2-ac-revision-2026-11-26.md",
+          "bytes": 4760,
+          "sha256": "DC784C3F48472891AAADD23B1F76ABEC2CB8E34D3444DF562F24E9E70E089078"
+        },
+        "files": {
+          "src-tauri/src/commands.rs": {
+            "bytes": 139802,
+            "sha256": "63E536B64E43466F7968E747573DE227B0936887720B40DA702F84DC1988D72E"
+          },
+          "crates/sr-pipeline/src/route.rs": {
+            "bytes": 187933,
+            "sha256": "DB49B748B5A0FB86B65C2EDD1056F43FB66F2F6147AA12A8F1E35E8FB6C591A5"
+          }
+        },
+        "tree_digest": {
+          "file_count": 636,
+          "digest": "F2A219E551A606F34A567FED2CF340B594418423A2D6C87F2915269326B90853"
+        }
       }
     ]
   },
   "tree_digest": {
     "algorithm": "SHA-256 (uppercase hex) of the UTF-8 text formed by joining the lines '<sha256>  <path>' with LF and no trailing newline for every path reported by `git ls-files --cached --others --exclude-standard`, excluding docs/spikes/009a-startup-model/ and tools/spikes/009a-startup-model/, sorted by path using ordinal comparison; executable reference: docs/evidence/009a/compute-tree-digest.ps1",
-    "file_count": 629,
-    "digest": "7321457530E8902037132112CC851E5CA2378C6296E970EBF9C5782D8E5C5A57"
+    "file_count": 636,
+    "digest": "0548DE8FE77760FC432D9D52603252396909D1314304B87B60A057764DA31B65"
   }
 }

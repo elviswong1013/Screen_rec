@@ -1,0 +1,366 @@
+﻿Negative control: remove state_events lock from publish_current_route_state in the isolated copy only.
+Expected: unit_commands_start_publish_cannot_be_overtaken_by_stop fails because stopping overtakes recording.
+
+
+warning: unreachable expression
+    --> crates\sr-pipeline\src\route.rs:2669:21
+     |
+2505 | /                     loop {
+2506 | |                         // M16/REQ-12锛氶€氱煡閾撅紙OnDeviceRemoved/StateChanged锛夋娴嬨€?2507 | |                         if let Some(monitor) = &endpoint_monitor {
+2508 | |                             if let Some(loss) = monitor.try_recv() {
+...    |
+2668 | |                     }
+     | |_____________________- any code following this expression is unreachable
+2669 | /                     if !audio_ready {
+2670 | |                         writer_ready.mark_failed();
+2671 | |                     }
+     | |_____________________^ unreachable expression
+     |
+     = note: `#[warn(unreachable_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `sr-pipeline` (lib) generated 1 warning
+   Compiling screen-rec v0.1.0 (C:\Users\elvis\AppData\Local\Temp\opencode\screenrec-009a-stage2-tests\src-tauri)
+warning: unused import: `windows_backend::WindowsBorderNative`
+    --> src-tauri\src\region_border.rs:2819:16
+     |
+2819 | pub(crate) use windows_backend::WindowsBorderNative;
+     |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+     |
+     = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: static `NEXT_ADAPTER_ID` is never used
+    --> src-tauri\src\region_border.rs:1397:12
+     |
+1397 |     static NEXT_ADAPTER_ID: AtomicU64 = AtomicU64::new(1);
+     |            ^^^^^^^^^^^^^^^
+     |
+     = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: constant `SIGNAL_NONE` is never used
+    --> src-tauri\src\region_border.rs:1404:11
+     |
+1404 |     const SIGNAL_NONE: u8 = 0;
+     |           ^^^^^^^^^^^
+
+warning: constant `SIGNAL_DWM` is never used
+    --> src-tauri\src\region_border.rs:1405:11
+     |
+1405 |     const SIGNAL_DWM: u8 = 1;
+     |           ^^^^^^^^^^
+
+warning: constant `SIGNAL_DISPLAY` is never used
+    --> src-tauri\src\region_border.rs:1406:11
+     |
+1406 |     const SIGNAL_DISPLAY: u8 = 2;
+     |           ^^^^^^^^^^^^^^
+
+warning: constant `SIGNAL_DPI` is never used
+    --> src-tauri\src\region_border.rs:1407:11
+     |
+1407 |     const SIGNAL_DPI: u8 = 3;
+     |           ^^^^^^^^^^
+
+warning: constant `MAX_PUMP_MESSAGES` is never used
+    --> src-tauri\src\region_border.rs:1409:11
+     |
+1409 |     const MAX_PUMP_MESSAGES: usize = 64;
+     |           ^^^^^^^^^^^^^^^^^
+
+warning: constant `RING_B` is never used
+    --> src-tauri\src\region_border.rs:1411:11
+     |
+1411 |     const RING_B: u8 = 255;
+     |           ^^^^^^
+
+warning: constant `RING_G` is never used
+    --> src-tauri\src\region_border.rs:1412:11
+     |
+1412 |     const RING_G: u8 = 124;
+     |           ^^^^^^
+
+warning: constant `RING_R` is never used
+    --> src-tauri\src\region_border.rs:1413:11
+     |
+1413 |     const RING_R: u8 = 79;
+     |           ^^^^^^
+
+warning: constant `RING_A` is never used
+    --> src-tauri\src\region_border.rs:1414:11
+     |
+1414 |     const RING_A: u8 = 255;
+     |           ^^^^^^
+
+warning: constant `CANONICAL_SLOT` is never used
+    --> src-tauri\src\region_border.rs:1416:11
+     |
+1416 |     const CANONICAL_SLOT: WINDOW_LONG_PTR_INDEX = WINDOW_LONG_PTR_INDEX(0);
+     |           ^^^^^^^^^^^^^^
+
+warning: struct `WindowSignals` is never constructed
+    --> src-tauri\src\region_border.rs:1421:12
+     |
+1421 |     struct WindowSignals {
+     |            ^^^^^^^^^^^^^
+
+warning: struct `CreateContext` is never constructed
+    --> src-tauri\src\region_border.rs:1434:12
+     |
+1434 |     struct CreateContext {
+     |            ^^^^^^^^^^^^^
+
+warning: struct `GdiResources` is never constructed
+    --> src-tauri\src\region_border.rs:1446:12
+     |
+1446 |     struct GdiResources {
+     |            ^^^^^^^^^^^^
+
+warning: method `is_empty` is never used
+    --> src-tauri\src\region_border.rs:1455:12
+     |
+1454 |     impl GdiResources {
+     |     ----------------- method in this implementation
+1455 |         fn is_empty(&self) -> bool {
+     |            ^^^^^^^^
+
+warning: struct `WindowResources` is never constructed
+    --> src-tauri\src\region_border.rs:1464:12
+     |
+1464 |     struct WindowResources {
+     |            ^^^^^^^^^^^^^^^
+
+warning: struct `NativeState` is never constructed
+    --> src-tauri\src\region_border.rs:1481:12
+     |
+1481 |     struct NativeState {
+     |            ^^^^^^^^^^^
+
+warning: struct `WindowsBorderNative` is never constructed
+    --> src-tauri\src\region_border.rs:1502:23
+     |
+1502 |     pub(crate) struct WindowsBorderNative {
+     |                       ^^^^^^^^^^^^^^^^^^^
+
+warning: multiple associated items are never used
+    --> src-tauri\src\region_border.rs:1509:23
+     |
+1507 |     impl WindowsBorderNative {
+     |     ------------------------ associated items in this implementation
+1508 |         /// 绌烘瀯閫狅細鍙垎閰嶆櫘閫?ID锛涙棤 Win32 璋冪敤銆佹棤鍙ユ焺銆佹棤娑堟伅闃熷垪銆?1509 |         pub(crate) fn new() -> Self {
+     |                       ^^^
+...
+1517 |         fn check_owner(&mut self) -> Result<(), NativeError> {
+     |            ^^^^^^^^^^^
+...
+1533 |         fn bind_owner_or_panic(&mut self) {
+     |            ^^^^^^^^^^^^^^^^^^^
+...
+1544 |         fn ensure_class(&self) -> Result<(Vec<u16>, HINSTANCE), NativeError> {
+     |            ^^^^^^^^^^^^
+...
+1592 |         fn insert_window(
+     |            ^^^^^^^^^^^^^
+...
+1627 |         fn own_class_locals(&self) -> Option<(Vec<u16>, HINSTANCE)> {
+     |            ^^^^^^^^^^^^^^^^
+...
+1641 |         fn own_window_is_live(
+     |            ^^^^^^^^^^^^^^^^^^
+...
+1654 |         fn snapshot_live(
+     |            ^^^^^^^^^^^^^
+...
+1699 |         fn with_window_mut<T>(
+     |            ^^^^^^^^^^^^^^^
+...
+1718 |         fn with_gdi_mut(
+     |            ^^^^^^^^^^^^
+...
+1731 |         fn cleanup_gdi_tls(&self, key: u64) -> Result<(), NativeError> {
+     |            ^^^^^^^^^^^^^^^
+...
+1754 |         fn reclaim_window_ref(&self, key: u64) -> Result<(), NativeError> {
+     |            ^^^^^^^^^^^^^^^^^^
+...
+1780 |         fn finish_class_if_last(&self, key: u64) -> Result<(), NativeError> {
+     |            ^^^^^^^^^^^^^^^^^^^^
+...
+1841 |         fn query_build_impl(&mut self) -> Result<u32, NativeError> {
+     |            ^^^^^^^^^^^^^^^^
+...
+1862 |         fn is_composition_enabled_impl(&mut self) -> Result<bool, NativeError> {
+     |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+1869 |         fn create_hidden_border_impl(
+     |            ^^^^^^^^^^^^^^^^^^^^^^^^^
+...
+2001 |         fn set_exclusion_impl(&mut self, window: NativeWindow) -> Result<(), NativeError> {
+     |            ^^^^^^^^^^^^^^^^^^
+...
+2090 |         fn get_exclusion_impl(&mut self, window: NativeWindow) -> Result<u32, NativeError> {
+     |            ^^^^^^^^^^^^^^^^^^
+...
+2104 |         fn show_no_activate_impl(&mut self, window: NativeWindow) -> Result<(), NativeError> {
+     |            ^^^^^^^^^^^^^^^^^^^^^
+...
+2142 |         fn health_snapshot_impl(
+     |            ^^^^^^^^^^^^^^^^^^^^
+...
+2191 |         fn destroy_impl(&mut self, window: NativeWindow) -> Result<(), NativeError> {
+     |            ^^^^^^^^^^^^
+...
+2251 |         fn pump_messages(&self) {
+     |            ^^^^^^^^^^^^^
+...
+2273 |         fn take_pending_wake(&self) -> Option<NativeWake> {
+     |            ^^^^^^^^^^^^^^^^^
+...
+2308 |         fn wait_wakeup_impl(&mut self, max_wait: Duration) -> NativeWake {
+     |            ^^^^^^^^^^^^^^^^
+
+warning: struct `DestroySnapshot` is never constructed
+    --> src-tauri\src\region_border.rs:2465:12
+     |
+2465 |     struct DestroySnapshot {
+     |            ^^^^^^^^^^^^^^^
+
+warning: struct `DpiGuard` is never constructed
+    --> src-tauri\src\region_border.rs:2472:12
+     |
+2472 |     struct DpiGuard {
+     |            ^^^^^^^^
+
+warning: associated function `enter` is never used
+    --> src-tauri\src\region_border.rs:2478:12
+     |
+2476 |     impl DpiGuard {
+     |     ------------- associated function in this implementation
+2477 |         /// 姣忔鐩稿叧鍘熺敓璋冪敤浣跨敤鐭敓鍛藉懆鏈?PMv2 绾跨▼涓婁笅鏂囷紝缁撴潫鎭㈠鏃у€笺€?2478 |         fn enter() -> Result<Self, NativeError> {
+     |            ^^^^^
+
+warning: function `checked_read_canonical` is never used
+    --> src-tauri\src\region_border.rs:2501:8
+     |
+2501 |     fn checked_read_canonical(hwnd: HWND) -> Option<*const WindowSignals> {
+     |        ^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `checked_install_canonical` is never used
+    --> src-tauri\src\region_border.rs:2513:8
+     |
+2513 |     fn checked_install_canonical(hwnd: HWND, raw: *const WindowSignals) -> bool {
+     |        ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `checked_clear_canonical` is never used
+    --> src-tauri\src\region_border.rs:2523:8
+     |
+2523 |     fn checked_clear_canonical(hwnd: HWND, expected: *const WindowSignals) -> bool {
+     |        ^^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `class_matches` is never used
+    --> src-tauri\src\region_border.rs:2534:8
+     |
+2534 |     fn class_matches(hwnd: HWND, class_name: &[u16], hinstance: HINSTANCE) -> bool {
+     |        ^^^^^^^^^^^^^
+
+warning: function `canonical_matches` is never used
+    --> src-tauri\src\region_border.rs:2557:8
+     |
+2557 |     fn canonical_matches(hwnd: HWND, signals_ptr: *const WindowSignals) -> bool {
+     |        ^^^^^^^^^^^^^^^^^
+
+warning: function `window_is_live` is never used
+    --> src-tauri\src\region_border.rs:2562:8
+     |
+2562 |     fn window_is_live(
+     |        ^^^^^^^^^^^^^^
+
+warning: function `border_wndproc` is never used
+    --> src-tauri\src\region_border.rs:2577:31
+     |
+2577 |     unsafe extern "system" fn border_wndproc(
+     |                               ^^^^^^^^^^^^^^
+
+warning: function `with_canonical_signals` is never used
+    --> src-tauri\src\region_border.rs:2664:8
+     |
+2664 |     fn with_canonical_signals(hwnd: HWND, action: impl FnOnce(&WindowSignals)) {
+     |        ^^^^^^^^^^^^^^^^^^^^^^
+
+warning: function `validate_spec` is never used
+    --> src-tauri\src\region_border.rs:2674:8
+     |
+2674 |     fn validate_spec(spec: &BorderWindowSpec) -> Result<(), NativeError> {
+     |        ^^^^^^^^^^^^^
+
+warning: function `pixel_bytes` is never used
+    --> src-tauri\src\region_border.rs:2699:8
+     |
+2699 |     fn pixel_bytes(rect: PhysicalRect) -> Result<usize, NativeError> {
+     |        ^^^^^^^^^^^
+
+warning: function `rect_from` is never used
+    --> src-tauri\src\region_border.rs:2711:8
+     |
+2711 |     fn rect_from(rect: RECT) -> Result<PhysicalRect, NativeError> {
+     |        ^^^^^^^^^
+
+warning: function `fill_bgra` is never used
+    --> src-tauri\src\region_border.rs:2729:15
+     |
+2729 |     unsafe fn fill_bgra(bits: *mut c_void, rect: PhysicalRect, border_px: u8) {
+     |               ^^^^^^^^^
+
+warning: function `cleanup_gdi` is never used
+    --> src-tauri\src\region_border.rs:2756:8
+     |
+2756 |     fn cleanup_gdi(mut gdi: GdiResources) -> (GdiResources, Result<(), String>) {
+     |        ^^^^^^^^^^^
+
+warning: function `map_signal` is never used
+    --> src-tauri\src\region_border.rs:2791:8
+     |
+2791 |     fn map_signal(signal: u8) -> SystemEvent {
+     |        ^^^^^^^^^^
+
+warning: function `wide_null` is never used
+    --> src-tauri\src\region_border.rs:2799:8
+     |
+2799 |     fn wide_null(text: &str) -> Vec<u16> {
+     |        ^^^^^^^^^
+
+warning: type alias `RtlGetVersionFn` is never used
+    --> src-tauri\src\region_border.rs:2815:10
+     |
+2815 |     type RtlGetVersionFn = unsafe extern "system" fn(*mut OsVersionInfoW) -> NTSTATUS;
+     |          ^^^^^^^^^^^^^^^
+
+warning: field `token` is never read
+    --> src-tauri\src\region_border.rs:4283:17
+     |
+4280 |             struct Caller {
+     |                    ------ field in this struct
+...
+4283 |                 token: BorderToken,
+     |                 ^^^^^
+
+warning: `screen-rec` (lib test) generated 40 warnings (run `cargo fix --lib -p screen-rec --tests` to apply 1 suggestion)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 3.61s
+     Running unittests src\lib.rs (target\debug\deps\screen_rec_lib-cc9261bc4dde3c08.exe)
+
+running 1 test
+test commands::tests::unit_commands_start_publish_cannot_be_overtaken_by_stop ... FAILED
+
+failures:
+
+---- commands::tests::unit_commands_start_publish_cannot_be_overtaken_by_stop stdout ----
+
+thread 'commands::tests::unit_commands_start_publish_cannot_be_overtaken_by_stop' (73532) panicked at src-tauri\src\commands.rs:2702:9:
+A 浠嶉樆濉炴椂涓嶅緱鍑虹幇 stopping
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    commands::tests::unit_commands_start_publish_cannot_be_overtaken_by_stop
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 123 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p screen-rec --lib`
