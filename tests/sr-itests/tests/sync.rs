@@ -58,7 +58,7 @@ use common::*;
 use sr_audio::wasapi::AudioSourceSpec;
 use sr_pipeline::route::{
     start_audio_route, start_route_with_options, AudioRouteConfig, Finalized, RouteConfig,
-    RouteError, RouteHandle, RouteTarget, VideoCfg,
+    RouteError, RouteHandle, RouteTarget, VideoCfg, VideoQuality,
 };
 
 /// L2 用例串行门（同步用例 10 分钟 + resize 用例各自独占用例机；沿用 M4–M9 约定）。
@@ -1146,8 +1146,9 @@ fn it_sync_content_10min() {
     let handle = start_audio_route_ok(AudioRouteConfig {
         target: RouteTarget::Window { hwnd: win.hwnd_u64 },
         video: VideoCfg {
-            canvas_w: SYNC_CANVAS.0,
-            canvas_h: SYNC_CANVAS.1,
+            quality: VideoQuality::Hd,
+            resolution_cap: sr_pipeline::route::ResolutionCap::Original,
+            expected_source: None,
             fps: SYNC_FPS,
             cursor: false,
         },
@@ -1397,8 +1398,9 @@ fn it_window_resize_canvas_stable() {
     let handle = start_route_with_keep_ok(RouteConfig {
         target: RouteTarget::Window { hwnd: win.hwnd_u64 },
         video: VideoCfg {
-            canvas_w: RESIZE_CANVAS.0,
-            canvas_h: RESIZE_CANVAS.1,
+            quality: VideoQuality::Hd,
+            resolution_cap: sr_pipeline::route::ResolutionCap::Original,
+            expected_source: None,
             fps: RESIZE_FPS,
             cursor: true,
         },

@@ -25,6 +25,7 @@
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+#[cfg(test)]
 use std::process::Command;
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -568,7 +569,7 @@ fn is_valid_mkv(ffprobe: Option<&Path>, p: &Path) -> bool {
         return false;
     }
     let Some(ffprobe) = ffprobe else { return false };
-    Command::new(ffprobe)
+    sr_core::process::background_command(ffprobe)
         .args([
             "-v",
             "error",

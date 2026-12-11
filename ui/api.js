@@ -19,6 +19,7 @@
 // mock 场景开关（URL query，便于演示/自测）：
 //   ?scenario=degraded   能力降级（无进程环回、麦克风权限拒绝、仅 h264_mf）
 //   ?scenario=error      录制 6s 后首路注入 E_TARGET_LOST
+//   ?scenario=border_error 区域边框显示中注入独立故障与其他视频路警告
 //   ?scenario=empty      空窗口 / 空音源（演示空态）
 //   ?scenario=norecovery 不返回崩溃残留会话
 //   ?endpoints=ambiguous 端点匹配歧义（候选 a/b + 无关首项，供 REQ-10 回归）
@@ -107,6 +108,7 @@ function makeReal() {
 
   return {
     probeCapabilities: () => invoke('probe_capabilities').then(normalizeProbe),
+    planVideoSizes: (targets, resolutionCap) => invoke('plan_video_sizes', { targets, resolutionCap }),
     listTargets: () => invoke('list_targets'),
     // M16/REQ-9：渲染端点枚举（device_id/friendly_name/mix_rate/is_active/container_id）。
     listRenderEndpoints: () => invoke('list_render_endpoints'),
@@ -305,24 +307,54 @@ function makeMock() {
     return Math.max(0, Math.min(1, track._v));
   }
 
+  function routeEventMeta(entry) {
+    return {
+      revision: entry.revision,
+      ...(entry.regionRecording ? { region_recording: structuredClone(entry.regionRecording) } : {}),
+      ...(entry.captureWarning ? { capture_warning: structuredClone(entry.captureWarning) } : {}),
+    };
+  }
+
   function startRouteSim(routeId, meta) {
     const trackStates = meta.trackLabels.map(() => ({ silent: Math.random() < 0.15 }));
-    const entry = { ...meta, trackStates, levelTimer: null, finalized: false };
+    const entry = { ...meta, revision: 1, trackStates, levelTimer: null, finalized: false };
     routes.set(routeId, entry);
 
     // 事件延后一拍：模拟真实后端「先回包、后推状态」的时序，避免同步事件丢失。
-    setTimeout(() => emit({ event: 'route_state', id: routeId, state: 'recording' }), 30);
+    setTimeout(() => emit({ event: 'route_state', id: routeId, state: 'recording', ...routeEventMeta(entry) }), 30);
     entry.levelTimer = setInterval(() => {
       trackStates.forEach((t, i) => {
         emit({ event: 'route_level', id: routeId, track: i, rms: smoothLevel(t) });
       });
     }, 100); // ≤10Hz（REQ-31）
 
-    if (scenario === 'error' && routeSeq === 1) {
-      // 演示单路故障隔离：6s 后目标丢失 → 该路优雅停止并收尾，其它路不受影响。
+    const borderFault = scenario === 'border_error' && entry.regionRecording?.border === 'shown';
+    if ((scenario === 'error' && routeSeq === 1) || borderFault) {
+      // 演示单路故障隔离；border_error 场景另向重叠视频路发非终态警告。
       setTimeout(() => {
         if (!routes.has(routeId) || entry.finalized) return;
-        emit({ event: 'route_error', id: routeId, code: 'E_TARGET_LOST', message: '目标窗口已关闭，该路已停止并保留已录制内容', severity: 'error' });
+        entry.revision++;
+        if (borderFault) {
+          const warning = { code: 'E_REGION_BORDER_LOST', message: '范围边框异常，本次录制可能受影响，请检查成品。' };
+          entry.regionRecording = {
+            ...entry.regionRecording,
+            border: 'unavailable',
+            border_error: { code: warning.code, message: warning.message },
+          };
+          for (const [otherId, other] of routes) {
+            if (otherId === routeId || other.kind !== 'video') continue;
+            other.captureWarning = warning;
+            other.revision++;
+            emit({
+              event: 'capture_warning', id: otherId,
+              state: other.finalized ? 'finalized' : 'recording',
+              ...routeEventMeta(other),
+            });
+          }
+          emit({ event: 'route_error', id: routeId, code: warning.code, message: warning.message, severity: 'error', ...routeEventMeta(entry) });
+        } else {
+          emit({ event: 'route_error', id: routeId, code: 'E_TARGET_LOST', message: '目标窗口已关闭，该路已停止并保留已录制内容', severity: 'error', ...routeEventMeta(entry) });
+        }
         finalizeRoute(routeId);
       }, 6000);
     }
@@ -333,7 +365,9 @@ function makeMock() {
     if (!entry || entry.finalized) return;
     entry.finalized = true;
     clearInterval(entry.levelTimer);
-    emit({ event: 'route_state', id: routeId, state: 'stopping' });
+    entry.revision++;
+    if (entry.regionRecording?.border === 'shown') entry.regionRecording.border = 'closed';
+    emit({ event: 'route_state', id: routeId, state: 'stopping', ...routeEventMeta(entry) });
     // 停止采集即时响应 + 后台收尾（T5）；后端状态机 recording→stopping→finalized，
     // 无 finalizing 进度事件（M9-B §3.3），mock 不伪造。
     setTimeout(() => {
@@ -342,8 +376,10 @@ function makeMock() {
         ? entry.trackLabels.map((l) => `${base}${entry.trackLabels.length > 1 ? `_${sanitize(l)}` : ''}.wav`)
         : [`${base}.${entry.container || 'mkv'}`];
       paths.forEach((path, i) => recentFiles.unshift({ path, kind: entry.kind === 'audio' ? 'audio' : 'video', when: Date.now() + i }));
-      emit({ event: 'route_state', id: routeId, state: 'finalized' });
-      emit({ event: 'route_finalized', id: routeId, path: paths[0], paths });
+      entry.revision++;
+      emit({ event: 'route_state', id: routeId, state: 'finalized', ...routeEventMeta(entry) });
+      entry.revision++;
+      emit({ event: 'route_finalized', id: routeId, path: paths[0], paths, ...routeEventMeta(entry) });
       routes.delete(routeId);
     }, 2500);
   }
@@ -380,6 +416,40 @@ function makeMock() {
 
   return {
     async probeCapabilities() { await wait(250); return structuredClone(caps); },
+    async planVideoSizes(targets, resolutionCap) {
+      await wait(40);
+      const capNum = resolutionCap === 'original' ? null : Number(resolutionCap);
+      const calc = (sw, sh, minAxis) => {
+        if (sw < minAxis || sh < minAxis) return { status: 'unsupported', source: { w: sw, h: sh }, reason: `源尺寸过小（需 ≥${minAxis}）` };
+        const landscape = sw >= sh;
+        const L = landscape ? sw : sh;
+        const S = landscape ? sh : sw;
+        const outL = Math.min(L, capNum || L) & ~1;
+        const idealS = (outL * S) / L;
+        if (idealS < 2) return { status: 'unsupported', source: { w: sw, h: sh }, reason: '量化后短边不足 2px' };
+        const f = Math.floor(idealS) & ~1;
+        const c = f + 2;
+        const cand = (c <= S && c <= outL && Math.abs(c - idealS) < Math.abs(f - idealS)) ? c : f;
+        if (cand < minAxis || Math.abs(cand - idealS) >= 2) {
+          return { status: 'unsupported', source: { w: sw, h: sh }, reason: `当前档位下输出不满足要求（每轴需 ≥${minAxis}）` };
+        }
+        return {
+          status: 'ok',
+          source: { w: sw, h: sh },
+          output: landscape ? { w: outL, h: cand } : { w: cand, h: outL },
+        };
+      };
+      return (targets || []).map((t) => {
+        if (t.kind === 'monitor') {
+          const m = monitors.find((x) => x.index === t.index);
+          return m ? calc(m.width, m.height, 2) : { status: 'unavailable', reason: '未找到显示器' };
+        }
+        if (t.kind === 'region') {
+          return calc(t.rect?.w || 0, t.rect?.h || 0, 64);
+        }
+        return calc(1600, 900, 2);
+      });
+    },
     async getAppInfo() {
       await wait(80);
       return { version: '0.1.0', ffmpeg_build: '46d899d7a02bc63237472cc4897258d5ddf274ac / 20261019', docs: structuredClone(legalDocs) };
@@ -434,6 +504,13 @@ function makeMock() {
           outDir: cfg.output_dir,
           container: containerExt(), // M17/REQ-16：启动时冻结成品容器
           trackLabels: cfg._ui_track_labels?.length ? cfg._ui_track_labels : ['音轨 1'],
+          regionRecording: cfg.target.kind === 'region' ? {
+            rect: { ...cfg.target.rect },
+            quality: cfg.region_options?.quality || 'hd',
+            fps: cfg.video.fps,
+            cursor: cfg.video.cursor !== false,
+            border: cfg.region_options?.show_border ? 'shown' : 'off',
+          } : null,
         });
         return id;
       });
@@ -447,9 +524,11 @@ function makeMock() {
         if (entry) {
           entry.finalized = true;
           clearInterval(entry.levelTimer);
+          entry.revision++;
+          if (entry.regionRecording?.border === 'shown') entry.regionRecording.border = 'closed';
           routes.delete(id);
         }
-        emit({ event: 'route_finalized', id, path, paths: [path] });
+        emit({ event: 'route_finalized', id, path, paths: [path], ...(entry ? routeEventMeta(entry) : { revision: 1 }) });
       }
       return { route_ids };
     },

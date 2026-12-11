@@ -32,6 +32,12 @@
       "resources/licenses/ffmpeg-source-offer.txt": "licenses/ffmpeg-source-offer.txt",
       "resources/licenses/ffmpeg-build-info.txt": "licenses/ffmpeg-build-info.txt",
       "resources/licenses/ffmpeg-build-script.sh": "licenses/ffmpeg-build-script.sh"
+    },
+    "windows": {
+      "nsis": {
+        "installerIcon": "icons/icon.ico",
+        "uninstallerIcon": "icons/icon.ico"
+      }
     }
   }
 }

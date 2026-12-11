@@ -30,6 +30,7 @@
 //! 纯视频路由（无音轨）不写 `duration`，保持原有容器时长语义（M10 soak 无累积缺陷）。
 
 use std::path::{Path, PathBuf};
+#[cfg(test)]
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -122,7 +123,7 @@ pub(crate) fn verify_final_media_with_expectation(
     if len == 0 {
         return Err(format!("成品校验失败（{}：0 字节）", render_path(p)));
     }
-    let out = Command::new(ffprobe)
+    let out = sr_core::process::background_command(ffprobe)
         .args([
             "-v",
             "error",
@@ -173,7 +174,7 @@ pub(crate) fn verify_final_media_with_expectation(
 
 /// 逐流 codec_type 计数（ffprobe）。
 fn probe_stream_counts(ffprobe: &Path, p: &Path) -> Result<(usize, usize), String> {
-    let out = Command::new(ffprobe)
+    let out = sr_core::process::background_command(ffprobe)
         .args([
             "-v",
             "error",
@@ -530,7 +531,7 @@ pub(crate) fn verify_final_media_with_container(
             render_path(p)
         ));
     }
-    let out = Command::new(ffprobe)
+    let out = sr_core::process::background_command(ffprobe)
         .args([
             "-v",
             "error",
@@ -827,7 +828,7 @@ fn segment_timing(seg: &Path) -> Option<SegmentTiming> {
             return None;
         }
     };
-    let out = Command::new(ffprobe)
+    let out = sr_core::process::background_command(ffprobe)
         .args([
             "-v",
             "error",

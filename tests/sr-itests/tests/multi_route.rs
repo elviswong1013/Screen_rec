@@ -51,6 +51,7 @@ use sr_audio::wasapi::AudioSourceSpec;
 use sr_pipeline::naming::sanitize_target_name;
 use sr_pipeline::route::{
     start_routes, Finalized, MultiRouteConfig, RouteError, RouteHandle, RouteTarget, VideoCfg,
+    VideoQuality,
 };
 
 /// L2 多路用例串行门：同一测试二进制内 4 个用例各自起 2–3 路路由/多个测试窗口，
@@ -956,8 +957,9 @@ fn it_two_routes_isolated_stop_one() {
                 hwnd: win_a.hwnd_u64,
             },
             video: VideoCfg {
-                canvas_w: 1920,
-                canvas_h: 1080,
+                quality: VideoQuality::Hd,
+                resolution_cap: sr_pipeline::route::ResolutionCap::Original,
+                expected_source: None,
                 fps: 30,
                 cursor: true,
             },
@@ -972,8 +974,9 @@ fn it_two_routes_isolated_stop_one() {
                 hwnd: win_b.hwnd_u64,
             },
             video: VideoCfg {
-                canvas_w: 1920,
-                canvas_h: 1080,
+                quality: VideoQuality::Hd,
+                resolution_cap: sr_pipeline::route::ResolutionCap::Original,
+                expected_source: None,
                 fps: 30,
                 cursor: true,
             },
@@ -1098,8 +1101,9 @@ fn it_three_routes_stop_middle() {
         cfgs.push(MultiRouteConfig {
             target: RouteTarget::Window { hwnd: win.hwnd_u64 },
             video: VideoCfg {
-                canvas_w: 1920,
-                canvas_h: 1080,
+                quality: VideoQuality::Hd,
+                resolution_cap: sr_pipeline::route::ResolutionCap::Original,
+                expected_source: None,
                 fps: 30,
                 cursor: true,
             },
@@ -1219,8 +1223,9 @@ fn it_multi_route_single_fault_isolated() {
                 hwnd: win_a.hwnd_u64,
             },
             video: VideoCfg {
-                canvas_w: 640,
-                canvas_h: 360,
+                quality: VideoQuality::Hd,
+                resolution_cap: sr_pipeline::route::ResolutionCap::Original,
+                expected_source: None,
                 fps: 30,
                 cursor: true,
             },
@@ -1232,8 +1237,9 @@ fn it_multi_route_single_fault_isolated() {
                 hwnd: win_b.hwnd_u64,
             },
             video: VideoCfg {
-                canvas_w: 640,
-                canvas_h: 360,
+                quality: VideoQuality::Hd,
+                resolution_cap: sr_pipeline::route::ResolutionCap::Original,
+                expected_source: None,
                 fps: 30,
                 cursor: true,
             },
@@ -1363,8 +1369,9 @@ fn it_routes_batch_start_all_or_rollback() {
         MultiRouteConfig {
             target: RouteTarget::Window { hwnd: win.hwnd_u64 },
             video: VideoCfg {
-                canvas_w: 640,
-                canvas_h: 360,
+                quality: VideoQuality::Hd,
+                resolution_cap: sr_pipeline::route::ResolutionCap::Original,
+                expected_source: None,
                 fps: 30,
                 cursor: true,
             },
@@ -1374,8 +1381,9 @@ fn it_routes_batch_start_all_or_rollback() {
         MultiRouteConfig {
             target: RouteTarget::Window { hwnd: phantom_hwnd },
             video: VideoCfg {
-                canvas_w: 640,
-                canvas_h: 360,
+                quality: VideoQuality::Hd,
+                resolution_cap: sr_pipeline::route::ResolutionCap::Original,
+                expected_source: None,
                 fps: 30,
                 cursor: true,
             },

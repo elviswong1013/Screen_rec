@@ -24,7 +24,7 @@ use sr_audio::wasapi::AudioSourceSpec;
 use sr_pipeline::naming::OutputContainer;
 use sr_pipeline::route::{
     start_routes_with_options_rate_and_container, Finalized, MultiRouteConfig, RouteError,
-    RouteTarget, VideoCfg,
+    RouteTarget, VideoCfg, VideoQuality,
 };
 
 static GATE: Mutex<()> = Mutex::new(());
@@ -40,7 +40,6 @@ const CLOCK_H: u32 = 36;
 const BAR_MIN_LUMA: f64 = 100.0;
 const BEEP_RMS_MIN: f32 = 0.05;
 const BEEP_SAMPLE_MIN: f32 = 0.02;
-const SYNC_CANVAS: (u32, u32) = (1920, 1080);
 const SYNC_FPS: u32 = 30;
 const MAX_OFFSET_MS: f64 = 150.0;
 const MAX_HEAD_TAIL_DRIFT_MS: f64 = 100.0;
@@ -762,8 +761,9 @@ fn run_dual(
     let make_cfg = |hwnd: u64, pid: u32| MultiRouteConfig {
         target: RouteTarget::Window { hwnd },
         video: VideoCfg {
-            canvas_w: SYNC_CANVAS.0,
-            canvas_h: SYNC_CANVAS.1,
+            quality: VideoQuality::Hd,
+            resolution_cap: sr_pipeline::route::ResolutionCap::Original,
+            expected_source: None,
             fps: SYNC_FPS,
             cursor: false,
         },

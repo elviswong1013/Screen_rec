@@ -5,12 +5,12 @@
 //! 基准命令（specs/001-screen-recorder.md §3.3；S5 修订：force_key_frames、0 字节段排除）：
 //! `ffmpeg -hide_banner -nostdin -f rawvideo -pix_fmt nv12 -s {W}x{H} -framerate {fps}
 //!  -i {vpipe} [-f f32le -ar {out_rate} -ac 2 -i {apipe}...] -map 0:v [-map k:a...]
-//!  -c:v {encoder} -b:v 12M -g {2*fps} -force_key_frames expr:gte(t,n_forced*{segment_secs})
+//!  -c:v {encoder} -b:v {6M|12M|20M} -g {2*fps} -force_key_frames expr:gte(t,n_forced*{segment_secs})
 //!  [-c:a aac -b:a 192k] -f segment -segment_time {secs} -reset_timestamps 1
 //!  -segment_format matroska -segment_list {list} [-segment_list_type ffconcat] {pattern}`
 
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::sync::OnceLock;
 
 /// 视频输入管道规格（rawvideo/nv12；固定画布尺寸，CFR 由帧槽节奏器保证）。
@@ -19,6 +19,8 @@ pub struct VideoPipeSpec {
     pub width: u32,
     pub height: u32,
     pub fps: u32,
+    /// 007/REQ-1：画质档位（唯一 `-b:v` 来源；Hd = 旧 12M 行为）。
+    pub quality: crate::route::VideoQuality,
     pub pipe_path: String,
 }
 
@@ -79,9 +81,9 @@ pub fn build_encode_args(
     // 编码器（D4 链探测结果透传）+ 显式钉码率 + 闭合 GOP（2×fps）+ 段首 IDR（S5 冻结）。
     // 码率必须显式钉死（S2 矩阵校准）：NVENC 默认 ~2Mbps 在 1080p 高运动内容下会
     // 间歇性压垮色度（M5 红报告 §8-2；scratch 以 12M 验证 8/8 轮消除）。
-    args.extend(["-c:v".into(), video_encoder.into()]);
-    args.extend(["-b:v".into(), "12M".into()]);
-    args.extend(["-g".into(), (2 * video.fps).to_string()]);
+    // 007/REQ-1：档位只改唯一 `-b:v`（6M/12M/20M）；与区域实际尺寸探测共用同一
+    // 编码器选项构建点（§3.1）。
+    args.extend(video_encoder_args(video_encoder, video.quality, video.fps));
     args.extend([
         "-force_key_frames".into(),
         format!("expr:gte(t,n_forced*{segment_secs})"),
@@ -111,6 +113,25 @@ pub fn build_encode_args(
     // 输出 pattern 收尾。
     args.push(output_pattern.to_string_lossy().to_string());
     args
+}
+
+/// 唯一编码器选项构建点（007 §3.1）：`build_encode_args` 与区域实际尺寸探测共用。
+/// 返回恰好 `["-c:v", encoder, "-b:v", <6M|12M|20M>, "-g", (2*fps)]`——档位生成
+/// 唯一 `-b:v` 值（standard=6M / hd=12M / high=20M），不引入 CRF/CQ/缩放/滤镜。
+fn video_encoder_args(encoder: &str, quality: crate::route::VideoQuality, fps: u32) -> Vec<String> {
+    let bitrate = match quality {
+        crate::route::VideoQuality::Standard => "6M",
+        crate::route::VideoQuality::Hd => "12M",
+        crate::route::VideoQuality::High => "20M",
+    };
+    vec![
+        "-c:v".into(),
+        encoder.into(),
+        "-b:v".into(),
+        bitrate.into(),
+        "-g".into(),
+        (2 * fps).to_string(),
+    ]
 }
 
 /// 锁定 ffmpeg n8.1 release 构建（spec §8 M0 冻结；BtbN release 构建）。
@@ -205,11 +226,19 @@ pub fn probe_named_encoder(name: &str) -> bool {
     }
 }
 
-/// M18/REQ-21：以**真实区域尺寸**实际初始化编码器（探测仍用 256×256）。
+/// M18/REQ-21 + 007 §3.1：以**真实区域尺寸/帧率/档位**实际初始化编码器
+/// （D4 链探测仍用 256×256）。
 ///
-/// 区域路不得缩放/补边；尺寸不受编码器支持时启动必须失败。使用合成源短编码，
-/// 与 D4 探测同口径（8s 兜底）。
-pub fn probe_encoder_size(name: &str, width: u32, height: u32) -> bool {
+/// 区域路不得缩放/补边；真实启动拒绝所选组合时明确失败（false），不静默降码率/
+/// 换编码器/改尺寸。使用合成源短编码（实际尺寸 + `r={fps}` + 所选档位），
+/// 编码器选项与生产编码同源（[`region_probe_encode_args`]；8s 兜底强杀）。
+pub fn probe_encoder_size(
+    name: &str,
+    width: u32,
+    height: u32,
+    quality: crate::route::VideoQuality,
+    fps: u32,
+) -> bool {
     if width < 2 || height < 2 || width % 2 != 0 || height % 2 != 0 {
         return false;
     }
@@ -223,23 +252,9 @@ pub fn probe_encoder_size(name: &str, width: u32, height: u32) -> bool {
             return false;
         }
     };
-    let source = format!("color=c=black:s={width}x{height}:r=30:d=0.2");
-    let mut child = match Command::new(exe)
-        .args([
-            "-hide_banner",
-            "-nostdin",
-            "-loglevel",
-            "error",
-            "-f",
-            "lavfi",
-            "-i",
-            &source,
-            "-c:v",
-            name,
-            "-f",
-            "null",
-            "-",
-        ])
+    let args = region_probe_encode_args(name, width, height, quality, fps);
+    let mut child = match sr_core::process::background_command(exe)
+        .args(&args)
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
@@ -265,9 +280,35 @@ pub fn probe_encoder_size(name: &str, width: u32, height: u32) -> bool {
     }
 }
 
+/// 区域实际尺寸探测 argv（007 §3.1；私有，cfg(test) 覆盖）：lavfi 合成源
+/// （真实 `s={width}x{height}` 与 `r={fps}`，不再固定 30fps）→ 按所选档位编码
+/// → null；编码器段复用 [`video_encoder_args`]（与生产 argv 同源）。
+fn region_probe_encode_args(
+    encoder: &str,
+    width: u32,
+    height: u32,
+    quality: crate::route::VideoQuality,
+    fps: u32,
+) -> Vec<String> {
+    let source = format!("color=c=black:s={width}x{height}:r={fps}:d=0.2");
+    let mut args: Vec<String> = vec![
+        "-hide_banner".into(),
+        "-nostdin".into(),
+        "-loglevel".into(),
+        "error".into(),
+        "-f".into(),
+        "lavfi".into(),
+        "-i".into(),
+        source,
+    ];
+    args.extend(video_encoder_args(encoder, quality, fps));
+    args.extend(["-f".into(), "null".into(), "-".into()]);
+    args
+}
+
 /// 单编码器实际初始化探测（含诊断明细；probe 模块共用——「实际初始化」而非仅枚举）。
 pub(crate) fn probe_encoder_detail(exe: &Path, encoder: &str) -> (bool, String) {
-    let mut child = match Command::new(exe)
+    let mut child = match sr_core::process::background_command(exe)
         .args([
             "-hide_banner",
             "-nostdin",
@@ -326,7 +367,7 @@ pub fn spawn_sidecar(args: &[String]) -> std::io::Result<Child> {
             sr_core::redact::redact_tool_error(&e),
         )
     })?;
-    let child = Command::new(exe)
+    let child = sr_core::process::background_command(exe)
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -487,7 +528,7 @@ pub struct BuildAudit {
 
 /// `certutil -hashfile <path> SHA256`（Windows 内置；无第三方工具依赖）。
 fn certutil_sha256(path: &Path) -> Result<String, String> {
-    let out = Command::new("certutil")
+    let out = sr_core::process::background_command("certutil")
         .args(["-hashfile", path.to_str().ok_or("非 utf-8 路径")?, "SHA256"])
         .output()
         .map_err(|e| format!("spawn certutil 失败: {e}"))?;
@@ -506,7 +547,7 @@ fn certutil_sha256(path: &Path) -> Result<String, String> {
 pub fn audit_locked_build(ffmpeg_home: &Path, zip_path: &Path) -> Result<BuildAudit, String> {
     let exe = ffmpeg_home.join("bin/ffmpeg.exe");
     let run = |args: &[&str]| -> Result<String, String> {
-        let out = Command::new(&exe)
+        let out = sr_core::process::background_command(&exe)
             .args(args)
             .output()
             .map_err(|e| format!("spawn {} 失败: {e}", exe.display()))?;
@@ -549,4 +590,163 @@ pub fn audit_locked_build(ffmpeg_home: &Path, zip_path: &Path) -> Result<BuildAu
         forbidden_muxer_hits,
         license_text_ok,
     })
+}
+
+// ─────────────── 007/REQ-1/§3.1：区域画质与实际尺寸探测 argv（单测） ───────────────
+
+/// 007 §3.1 测试契约（生产实现保持私有，测试经同模块 `use super::*` 访问）：
+///
+/// ```rust,ignore
+/// // 唯一编码器选项构建点：build_encode_args 与区域实际尺寸探测共用。
+/// fn video_encoder_args(
+///     encoder: &str,
+///     quality: crate::route::VideoQuality,
+///     fps: u32,
+/// ) -> Vec<String>;
+/// // 返回恰好 ["-c:v", encoder, "-b:v", <6M|12M|20M>, "-g", (2*fps).to_string()]。
+///
+/// // 区域实际尺寸探测 argv：真实 width/height、quality、30/60 fps（不再固定
+/// // 合成源 30fps/忽略质量）；编码器选项来自 video_encoder_args（同一构建点）。
+/// fn region_probe_encode_args(
+///     encoder: &str,
+///     width: u32,
+///     height: u32,
+///     quality: crate::route::VideoQuality,
+///     fps: u32,
+/// ) -> Vec<String>;
+/// ```
+///
+/// `probe_encoder_size` 相应扩展为
+/// `(name, width, height, quality, fps) -> bool` 并以 `region_probe_encode_args`
+/// 构造 argv；真实启动拒绝所选组合时明确失败（false），不静默降码率/换档。
+#[cfg(test)]
+mod region_quality_tests {
+    use super::*;
+    use crate::route::VideoQuality;
+
+    fn has_seq(args: &[String], seq: &[&str]) -> bool {
+        if seq.is_empty() || args.len() < seq.len() {
+            return false;
+        }
+        args.windows(seq.len())
+            .any(|w| w.iter().zip(seq).all(|(a, e)| a == e))
+    }
+
+    /// 编码器选项唯一构建点：档位 → 唯一 `-b:v`；GOP = 2×fps。
+    #[test]
+    fn unit_video_encoder_args_bitrate_ladder() {
+        assert_eq!(
+            video_encoder_args("h264_qsv", VideoQuality::Standard, 30),
+            vec!["-c:v", "h264_qsv", "-b:v", "6M", "-g", "60"],
+            "standard ⇒ 6M"
+        );
+        assert_eq!(
+            video_encoder_args("h264_nvenc", VideoQuality::Hd, 30),
+            vec!["-c:v", "h264_nvenc", "-b:v", "12M", "-g", "60"],
+            "hd ⇒ 12M（旧默认不变）"
+        );
+        assert_eq!(
+            video_encoder_args("h264_mf", VideoQuality::High, 60),
+            vec!["-c:v", "h264_mf", "-b:v", "20M", "-g", "120"],
+            "high ⇒ 20M；-g 随 fps"
+        );
+    }
+
+    /// §3.1：区域实际尺寸探测 argv 使用真实尺寸/帧率/档位，并复用同一编码器
+    /// 选项构建（探测与生产 argv 的编码器段逐字一致）。
+    #[test]
+    fn unit_region_probe_uses_actual_config() {
+        let ladder = [
+            (VideoQuality::Standard, "6M"),
+            (VideoQuality::Hd, "12M"),
+            (VideoQuality::High, "20M"),
+        ];
+        for (quality, bitrate) in ladder {
+            for fps in [30u32, 60] {
+                let args = region_probe_encode_args("h264_qsv", 1002, 502, quality, fps);
+
+                // lavfi 合成源携带真实尺寸与帧率（不再固定 r=30）。
+                let input_idx = args
+                    .iter()
+                    .position(|a| a == "-i")
+                    .expect("探测 argv 必含 -i");
+                let source = &args[input_idx + 1];
+                assert!(
+                    source.contains("color=")
+                        && source.contains("s=1002x502")
+                        && source.contains(&format!("r={fps}")),
+                    "§3.1：合成源应为真实 1002x502@{fps}（{quality:?}，得到 {source}）"
+                );
+
+                // 真实档位进入唯一 -b:v（不再忽略质量）。
+                let bv_positions: Vec<usize> = args
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, a)| a.as_str() == "-b:v")
+                    .map(|(i, _)| i)
+                    .collect();
+                assert_eq!(bv_positions.len(), 1, "-b:v 必须恰好出现一次");
+                assert_eq!(
+                    args[bv_positions[0] + 1],
+                    bitrate,
+                    "{quality:?} ⇒ 探测码率 {bitrate}"
+                );
+
+                // 编码器选项与生产 argv 同源：video_encoder_args 的序列逐字出现。
+                let shared = video_encoder_args("h264_qsv", quality, fps);
+                let shared_ref: Vec<&str> = shared.iter().map(String::as_str).collect();
+                assert!(
+                    has_seq(&args, &shared_ref),
+                    "探测必须复用同一编码器选项构建（{quality:?}@{fps}，argv: {args:?}）"
+                );
+
+                // 探测同为编码探测：不引入 CRF/CQ/缩放（与生产口径一致）。
+                for banned in [
+                    "-crf",
+                    "-cq",
+                    "-global_quality",
+                    "-qp",
+                    "-vf",
+                    "-filter:v",
+                    "-scale",
+                ] {
+                    assert!(
+                        !args.contains(&banned.to_string()),
+                        "探测不得引入 {banned}（{quality:?}@{fps}）"
+                    );
+                }
+            }
+        }
+    }
+
+    /// §3.1：`build_encode_args` 的编码器段与 `video_encoder_args` 同源
+    /// （生产侧共用同一构建函数的直接证据）。
+    #[test]
+    fn unit_sidecar_encoder_options_shared_between_probe_and_pipeline() {
+        let list = PathBuf::from("region_probe_shared.ffconcat");
+        let pattern = PathBuf::from("region_probe_shared_%05d.mkv");
+        for quality in [VideoQuality::Standard, VideoQuality::Hd, VideoQuality::High] {
+            let fps = 60u32;
+            let shared = video_encoder_args("h264_amf", quality, fps);
+            let shared_ref: Vec<&str> = shared.iter().map(String::as_str).collect();
+            let pipeline_args = build_encode_args(
+                &VideoPipeSpec {
+                    width: 1280,
+                    height: 720,
+                    fps,
+                    quality,
+                    pipe_path: r"\\.\pipe\screenrec_shared_v".to_string(),
+                },
+                &[],
+                "h264_amf",
+                5,
+                &list,
+                &pattern,
+            );
+            assert!(
+                has_seq(&pipeline_args, &shared_ref),
+                "生产 argv 的编码器段必须来自同一构建点（{quality:?}）"
+            );
+        }
+    }
 }

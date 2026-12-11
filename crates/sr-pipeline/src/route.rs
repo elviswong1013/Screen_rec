@@ -28,11 +28,17 @@ use sr_audio::wasapi::{
     check_app_identity, AudioSourceSpec, CaptureError, CaptureTarget, LoopbackStream, StreamEvent,
 };
 use sr_audio::wav::WavWriter;
+pub use sr_capture::aspect::{
+    compute_output_size, AspectError, ResolutionCap, REGION_MIN_AXIS, VIDEO_MIN_AXIS,
+};
 use sr_capture::pipe::{
     PipeConnectError, PipeOptions, VideoPipe, AUDIO_PIPE_BUFFER_BYTES, PIPE_WRITE_TIMEOUT,
 };
 use sr_capture::region::{CaptureLossLatch, RegionCrop};
-use sr_capture::wgc::{self, LatestFrame, StreamControl, StreamStartError};
+use sr_capture::wgc::{
+    self, CaptureStopCause, FrozenGeometry, LatestFrame, StreamControl, StreamOptions,
+    StreamStartError,
+};
 use sr_core::redact::{redact_device_id, render_path, render_text_known_paths, render_text_paths};
 
 use crate::naming::{format_timestamp, next_available, sanitize_target_name};
@@ -51,6 +57,8 @@ const DRIFT_LIMIT_PPM: f64 = 500.0;
 const DRIFT_MEASURE_INTERVAL: Duration = Duration::from_millis(200);
 /// sidecar 连接外置超时（§3.3/S1b：≥5s）。
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+/// 009A PH-02 启动全局期限（本阶段只用于 D_READY 首帧等待；未实现完整期限仲裁）。
+const START_DEADLINE: Duration = Duration::from_secs(75);
 /// EOF 后等待 sidecar 收尾的上限（超时强杀兜底）。
 const SIDECAR_STOP_TIMEOUT: Duration = Duration::from_secs(5);
 /// concat 收尾上限（wait_finalized 契约窗口 120s 的分量）。
@@ -77,9 +85,7 @@ pub fn snap_region_rect(rect: RegionRect) -> RegionRect {
     }
 }
 
-/// 桌面矩形 → 显示器帧内裁剪（纯函数；REQ-22 坐标与边界）。
-///
-/// 失败原因：矩形不含于显示器、起点/终点越界、尺寸不足 64×64（吸附后）。
+/// 桌面矩形 → 显示器帧内精确裁剪（009A P1：保留精确奇数像素，要求每轴 ≥64 且不越界）。
 pub fn region_crop_rect(
     rect: RegionRect,
     monitor_x: i32,
@@ -87,15 +93,14 @@ pub fn region_crop_rect(
     monitor_w: u32,
     monitor_h: u32,
 ) -> Result<RegionCrop, String> {
-    let snapped = snap_region_rect(rect);
-    if snapped.w < 64 || snapped.h < 64 {
+    if rect.w < 64 || rect.h < 64 {
         return Err(format!(
-            "区域尺寸过小（吸附后 {}x{}，要求 ≥64x64）",
-            snapped.w, snapped.h
+            "区域尺寸过小（{}x{}，要求 ≥64x64）",
+            rect.w, rect.h
         ));
     }
-    let end_x_i64 = rect.x as i64 + snapped.w as i64;
-    let end_y_i64 = rect.y as i64 + snapped.h as i64;
+    let end_x_i64 = rect.x as i64 + rect.w as i64;
+    let end_y_i64 = rect.y as i64 + rect.h as i64;
     let monitor_end_x = monitor_x as i64 + monitor_w as i64;
     let monitor_end_y = monitor_y as i64 + monitor_h as i64;
     if rect.x < monitor_x
@@ -105,12 +110,12 @@ pub fn region_crop_rect(
     {
         return Err(format!(
             "区域越界（rect=({},{}) {}x{}；显示器=({monitor_x},{monitor_y}) {monitor_w}x{monitor_h}）",
-            rect.x, rect.y, snapped.w, snapped.h
+            rect.x, rect.y, rect.w, rect.h
         ));
     }
     let start_x = (rect.x - monitor_x) as u32;
     let start_y = (rect.y - monitor_y) as u32;
-    RegionCrop::new(start_x, start_y, start_x + snapped.w, start_y + snapped.h)
+    RegionCrop::new(start_x, start_y, start_x + rect.w, start_y + rect.h)
 }
 
 /// 录制目标（§3.4）。`Region` = 单显示器内区域（M18）。
@@ -129,13 +134,37 @@ pub enum RouteTarget {
     },
 }
 
-/// 视频配置（固定画布 D6：启动时固定宽高/fps/像素格式）。
+/// 视频画质档位（007/REQ-1）：`standard` = 6M / `hd` = 12M（默认，旧 12M 行为）/
+/// `high` = 20M。核心层不带 serde：档位经命令层 typed DTO 映射进来。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum VideoQuality {
+    Standard,
+    #[default]
+    Hd,
+    High,
+}
+
+/// 每路生效画质（007 §3.1）：区域路用请求档位；窗口/显示器钉 Hd（12M 现状，
+/// 绕过 Tauri 的调用不得改变）。`start_route_impl` 落 `VideoPipeSpec.quality`
+/// 与区域实际尺寸探测必须经此函数。
+pub fn effective_video_quality(target: &RouteTarget, requested: VideoQuality) -> VideoQuality {
+    match target {
+        RouteTarget::Region { .. } => requested,
+        RouteTarget::Window { .. } | RouteTarget::Monitor { .. } => VideoQuality::Hd,
+    }
+}
+
+/// 视频配置（009A：随源比例输出 + 长边上限档位 + 可选预览首帧校验）。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VideoCfg {
-    pub canvas_w: u32,
-    pub canvas_h: u32,
+    /// 共享分辨率长边上限档位（默认 `Original` = 原始尺寸，绝不放大）。
+    pub resolution_cap: ResolutionCap,
+    /// 可选预览期源尺寸（UI 路径传入；托盘/直调为 `None`，跳过比较仍以首帧为准）。
+    pub expected_source: Option<(u32, u32)>,
     pub fps: u32,
     pub cursor: bool,
+    /// 007/REQ-1：请求档位（每路生效档位由 [`effective_video_quality`] 决定）。
+    pub quality: VideoQuality,
 }
 
 /// 路由配置（M3：视频单路，无音频）。
@@ -152,8 +181,15 @@ pub struct RouteConfig {
 pub enum RouteError {
     /// 编码器链全败 / 不支持实际区域尺寸（M18）。
     EncoderUnavailable,
-    /// M18/REQ-21：编码器不支持实际区域尺寸（不缩放/补边）。
+    /// M18/REQ-21 + 009A：编码器不支持冻结输出尺寸（不缩放/补边/降档）。
     RegionSizeUnsupported { width: u32, height: u32 },
+    /// 009A AC-3：启动首帧实测源尺寸与预览期不一致（零文件拒绝，返回实际观测尺寸）。
+    SourceSizeMismatch {
+        expected: (u32, u32),
+        actual: (u32, u32),
+    },
+    /// 009A AC-4 / P1：源或量化输出尺寸不满足比例容差或下限要求。
+    AspectUnsupported { detail: String },
     /// E_CONSENT_DENIED（WGC 授权被拒）。
     ConsentDenied,
     /// E_SIDECAR_EXIT（sidecar 非零退出/被终止；保留分段）。
@@ -169,6 +205,9 @@ pub enum RouteError {
     CaptureFailed { detail: String },
     /// 启动协议失败（建管/连接/spawn）。
     StartFailed { detail: String },
+    /// D_READY 首帧等待在启动全局期限内未完成（E_START_TIMEOUT）。
+    StartTimeout,
+
     /// 收尾失败（concat 失败/无有效段）。
     FinalizeFailed { detail: String },
     /// E_DISK_FULL（§3.4/§3.5）：录制/收尾中输出写失败（磁盘满/写拒绝等 ENOSPC
@@ -184,8 +223,16 @@ impl std::fmt::Display for RouteError {
             Self::EncoderUnavailable => write!(f, "E_ENCODER_UNAVAILABLE: 无可用编码器"),
             Self::RegionSizeUnsupported { width, height } => write!(
                 f,
-                "E_ENCODER_UNAVAILABLE: 编码器不支持区域尺寸 {width}x{height}（不缩放/补边）"
+                "E_ENCODER_UNAVAILABLE: 编码器不支持输出尺寸 {width}x{height}（不缩放/补边）"
             ),
+            Self::SourceSizeMismatch { expected, actual } => write!(
+                f,
+                "E_SOURCE_SIZE_MISMATCH: 画面尺寸已变化（预览 {}x{}，实际 {}x{}），请重新确认",
+                expected.0, expected.1, actual.0, actual.1
+            ),
+            Self::AspectUnsupported { detail } => {
+                write!(f, "E_ASPECT_UNSUPPORTED: {detail}")
+            }
             Self::ConsentDenied => write!(f, "E_CONSENT_DENIED: WGC 授权被拒"),
             Self::SidecarExit { detail } => write!(
                 f,
@@ -196,6 +243,7 @@ impl std::fmt::Display for RouteError {
             Self::TargetInvalid { detail } => write!(f, "E_TARGET_LOST: {detail}"),
             Self::CaptureFailed { detail } => write!(f, "E_CAPTURE_FAILED: {detail}"),
             Self::StartFailed { detail } => write!(f, "E_START_FAILED: {detail}"),
+            Self::StartTimeout => write!(f, "E_START_TIMEOUT: 启动期限内未收到首个合格新帧"),
             Self::FinalizeFailed { detail } => write!(f, "E_FINALIZE_FAILED: {detail}"),
             Self::DiskFull { detail } => write!(f, "E_DISK_FULL: {detail}"),
             Self::Internal { detail } => write!(f, "E_INTERNAL: {detail}"),
@@ -224,12 +272,26 @@ pub struct Finalized {
 /// 进程内路由序号（管道名/段 pattern/清单名唯一性）。
 static ROUTE_SEQ: AtomicU32 = AtomicU32::new(0);
 
+/// 007/REQ-6 §3.3：停捕获开始标记 + 单一 one-shot 停捕获 hook 槽位
+/// （`Default` = 未开始、无 hook；hook 在生命周期锁**外**执行，重入注册不死锁）。
+#[derive(Default)]
+struct CaptureStoppingState {
+    begun: bool,
+    hook: Option<Box<dyn FnOnce() + Send + 'static>>,
+}
+
 struct Shared {
     stop: AtomicBool,
     /// M16/REQ-12：端点失效等路级停止原因（首因生效；进入快照/终态事件）。
     stop_notice: Mutex<Option<StopNotice>>,
     /// M18/REQ-24：区域生产者失效闩锁（WGC on_closed/尺寸变化；worker 结束后重读）。
     region_loss: Option<CaptureLossLatch>,
+    /// 007/REQ-7 §3.3：区域显示器标签（首因提升 `E_TARGET_LOST` 的 endpoint 来源；
+    /// 非区域路 `None`）。
+    region_display_name: Option<String>,
+    /// 007/REQ-6 §3.3：停捕获开始状态 + 单一 one-shot hook 槽位（状态并入
+    /// [`CaptureStoppingState`]，不新增其他 Shared 字段）。
+    capture_stopping: Mutex<CaptureStoppingState>,
     /// M18/REQ-24：L2 确定性交错注入——强制 capture_ended（生产永不设置）。
     capture_ended_for_tests: AtomicBool,
     /// L2 收尾失败分支注入（[`RouteHandle::force_finalize_failure_for_tests`]）。
@@ -268,19 +330,81 @@ impl Shared {
     }
 
     /// M16/REQ-12：设置路级停止原因（首因生效）并请求优雅停止。
+    /// 007/REQ-7 §3.3：**单一仲裁器**——生产者路径（端点失效/捕获丢失/区域轮询）
+    /// 与 `request_stop_with_notice` 共用本函数：首因空时先在仲裁锁内提升已 latch
+    /// 的目标丢失（endpoint=显示器标签，detail=latch 原因），否则接纳本次原因；
+    /// first-write（已有首因不被后到原因覆盖）；同时请求停止。
     fn set_stop_notice(&self, notice: StopNotice) {
         let mut guard = self.stop_notice.lock().expect("route stop_notice 锁");
         if guard.is_none() {
-            *guard = Some(notice);
+            *guard = Some(self.region_loss_notice().unwrap_or(notice));
         }
+        drop(guard);
         self.stop.store(true, Ordering::Release);
     }
 
+    /// 007/REQ-7 §3.3：首因提升候选——已 latch 的区域生产者丢失 →
+    /// `E_TARGET_LOST`（endpoint=显示器标签，detail=latch 原因）。
+    /// 调用方须持 notice 仲裁锁；本函数只读 latch（生产者写 latch 从不取 notice 锁，
+    /// 锁序单向不反转）。
+    fn region_loss_notice(&self) -> Option<StopNotice> {
+        let reason = self.region_loss.as_ref().and_then(|latch| latch.get())?;
+        Some(StopNotice {
+            code: "E_TARGET_LOST".to_string(),
+            endpoint: self.region_display_name.clone(),
+            detail: reason,
+        })
+    }
+
     fn stop_notice(&self) -> Option<StopNotice> {
-        self.stop_notice
-            .lock()
-            .expect("route stop_notice 锁")
-            .clone()
+        // 007 §3.3：读取同样做首因提升（先见 stop 不得漏掉已 latch 目标丢失；
+        // 已有首因不覆盖；幂等）。普通 request_stop 在**入口**调用本读取完成提升
+        // （快路径仍成立：无等待、不触碰原生流/worker）；带原因停止与收尾读取
+        // 同口径。
+        let mut guard = self.stop_notice.lock().expect("route stop_notice 锁");
+        if guard.is_none() {
+            *guard = self.region_loss_notice();
+        }
+        guard.clone()
+    }
+
+    /// 007/REQ-6 §3.3：注册单一 one-shot 停捕获 hook。
+    ///
+    /// 返回 `true` = 已入槽（停捕获开始时由 [`Self::begin_capture_stopping`] 执行）。
+    /// 返回 `false` = 本次注册未生效，两种情形：
+    /// - 停捕获已开始（迟到注册）：传入 hook 在生命周期锁**外**立即执行（不丢弃）；
+    /// - 单一 hook 槽位已被未消费的既有注册占用（重复注册）：**保留既有 hook**
+    ///   （不覆盖、不泄漏），传入 hook 被丢弃且不执行（文档化拒绝）。
+    fn register_capture_stopping_hook(&self, hook: Box<dyn FnOnce() + Send + 'static>) -> bool {
+        let mut state = self.capture_stopping.lock().expect("capture stopping 锁");
+        if !state.begun && state.hook.is_none() {
+            state.hook = Some(hook);
+            return true;
+        }
+        let begun = state.begun;
+        drop(state);
+        if begun {
+            hook();
+        }
+        false
+    }
+
+    /// 007/REQ-6 §3.3 生产内部：标记停捕获开始并触发已注册 hook（恰一次；幂等）。
+    /// 调用点：run_worker 的 sidecar 退出路径与 graceful_stop 在 stop_capture/remux
+    /// 之前 + worker 结束兜底再调一次（幂等）。hook 在锁**外**执行（可等待处置、
+    /// 重入注册不死锁）；重复 begin 不二次执行。
+    fn begin_capture_stopping(&self) {
+        let hook = {
+            let mut state = self.capture_stopping.lock().expect("capture stopping 锁");
+            if state.begun {
+                return;
+            }
+            state.begun = true;
+            state.hook.take()
+        };
+        if let Some(hook) = hook {
+            hook();
+        }
     }
 }
 
@@ -291,8 +415,27 @@ pub struct RouteHandle {
 
 impl RouteHandle {
     /// 「已请求停止」：立即返回（§9 T5）；实际停止/收尾在 worker 线程后台完成。
+    /// 007/REQ-7 §3.3：入口即提升已 latch 的目标丢失首因（经
+    /// [`Shared::stop_notice`] 读取/仲裁写入槽位），不得只置标志位把提升推迟到
+    /// 读取。仍为快路径：无等待、不触碰原生捕获流/worker/收尾；`Drop` 兜底保持
+    /// 非阻塞析构（仅置标志位，不加锁）。
     pub fn request_stop(&self) {
+        self.shared.stop_notice();
         self.shared.stop.store(true, Ordering::Release);
+    }
+
+    /// 007/REQ-7 §3.3：带原因停止——经 [`Shared::set_stop_notice`] 单一仲裁器
+    /// （首因空时先提升已 latch 的区域目标丢失，否则接纳本次原因；first-write）；
+    /// 同时请求停止（立即返回，不等待收尾）。
+    pub fn request_stop_with_notice(&self, notice: StopNotice) {
+        self.shared.set_stop_notice(notice);
+    }
+
+    /// 007/REQ-6 §3.3：注册单一 one-shot 停捕获 hook。停捕获开始前注册 → `true`
+    /// （不立即执行）；已开始 → 锁外立即执行并返回 `false`。触发点：graceful_stop
+    /// 与 sidecar 退出路径在 stop_capture/remux 之前 + worker 结束幂等兜底。
+    pub fn on_capture_stopping(&self, hook: Box<dyn FnOnce() + Send + 'static>) -> bool {
+        self.shared.register_capture_stopping_hook(hook)
     }
 
     /// 等待后台收尾完成（concat）；超时返回 `WaitTimeout`（路由仍在后台继续）。
@@ -372,15 +515,18 @@ impl RouteHandle {
     }
 
     /// P1-2：等待 worker 线程终止（结果就绪后 join；确认 sidecar/媒体子进程已回收）。
-    pub(crate) fn join_worker(&self) {
+    /// 返回 `true` = 无线程或正常退出；`false` = join 观察到线程 panic
+    /// （调用方决定是否以既有变体上报，不静默吞掉）。
+    pub(crate) fn join_worker(&self) -> bool {
         let handle = self
             .shared
             .worker
             .lock()
             .ok()
             .and_then(|mut slot| slot.take());
-        if let Some(handle) = handle {
-            let _ = handle.join();
+        match handle {
+            Some(handle) => handle.join().is_ok(),
+            None => true,
         }
     }
 }
@@ -389,6 +535,71 @@ impl Drop for RouteHandle {
     fn drop(&mut self) {
         // 兜底：句柄丢弃即请求停止（worker 自行收尾；不阻塞 drop）。
         self.shared.stop.store(true, Ordering::Release);
+    }
+}
+
+/// D_READY 首帧门：CFR 发送器在一次成功的“新鲜帧”管写后放行；写失败或停止亦唤醒。
+struct ReadyGate {
+    state: Mutex<ReadyState>,
+    cv: Condvar,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ReadyState {
+    Waiting,
+    Ready,
+    Failed,
+}
+
+enum ReadyWait {
+    Ready,
+    Failed,
+    Timeout,
+}
+
+impl ReadyGate {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            state: Mutex::new(ReadyState::Waiting),
+            cv: Condvar::new(),
+        })
+    }
+
+    fn mark_ready(&self) {
+        let mut state = self.state.lock().expect("就绪锁");
+        if *state == ReadyState::Waiting {
+            *state = ReadyState::Ready;
+            self.cv.notify_all();
+        }
+    }
+
+    fn mark_failed(&self) {
+        let mut state = self.state.lock().expect("就绪锁");
+        if *state == ReadyState::Waiting {
+            *state = ReadyState::Failed;
+            self.cv.notify_all();
+        }
+    }
+
+    fn wait(&self, timeout: Duration) -> ReadyWait {
+        let mut state = self.state.lock().expect("就绪锁");
+        let deadline = Instant::now() + timeout;
+        loop {
+            match *state {
+                ReadyState::Ready => return ReadyWait::Ready,
+                ReadyState::Failed => return ReadyWait::Failed,
+                ReadyState::Waiting => {}
+            }
+            let now = Instant::now();
+            if now >= deadline {
+                return ReadyWait::Timeout;
+            }
+            let (next, _) = self
+                .cv
+                .wait_timeout(state, deadline - now)
+                .expect("就绪等待");
+            state = next;
+        }
     }
 }
 
@@ -406,6 +617,7 @@ impl SlotSender {
         latest: Arc<LatestFrame>,
         interval: Duration,
         shared: Arc<Shared>,
+        ready: Arc<ReadyGate>,
     ) -> SlotSender {
         let stop = Arc::new(AtomicBool::new(false));
         let stop_flag = stop.clone();
@@ -424,6 +636,7 @@ impl SlotSender {
                 let mut max_late_ms = 0.0f64;
                 let mut write_failed = false;
                 let mut last: Option<Arc<Vec<u8>>> = None;
+                let mut ready_signaled = false;
                 loop {
                     if stop_flag.load(Ordering::Acquire) {
                         break;
@@ -442,17 +655,17 @@ impl SlotSender {
                     }
                     // 该槽发送「当前最近帧」（新鲜或重复；无帧产出跳过——首帧前为启动间隙）。
                     if let Some(frame) = latest.get() {
+                        let is_fresh = last.as_ref().map_or(true, |p| !Arc::ptr_eq(p, &frame));
                         if diag {
                             slots += 1;
-                            if last.as_ref().is_some_and(|p| Arc::ptr_eq(p, &frame)) {
+                            if is_fresh {
+                                fresh += 1;
+                                run = 0;
+                            } else {
                                 repeats += 1;
                                 run += 1;
                                 max_run = max_run.max(run);
-                            } else {
-                                fresh += 1;
-                                run = 0;
                             }
-                            last = Some(frame.clone());
                         }
                         if let Err(e) = pipe.write_all(&frame) {
                             let detail = format!("{e:?}");
@@ -461,11 +674,20 @@ impl SlotSender {
                             }
                             // 对端退出（232/109）：停发（worker 经 child 退出归因 E_SIDECAR_EXIT）。
                             write_failed = true;
+                            ready.mark_failed();
                             break;
+                        }
+                        last = Some(frame);
+                        if is_fresh && !ready_signaled {
+                            ready.mark_ready();
+                            ready_signaled = true;
                         }
                         frames_thread.fetch_add(1, Ordering::Release);
                     }
                     k += 1;
+                }
+                if !ready_signaled {
+                    ready.mark_failed();
                 }
                 if diag {
                     eprintln!(
@@ -559,6 +781,7 @@ pub fn start_route_with_options(
         sr_audio::wasapi::PIPELINE_SAMPLE_RATE,
         crate::naming::OutputContainer::Mkv,
         true,
+        Instant::now() + START_DEADLINE,
     )
 }
 
@@ -577,6 +800,7 @@ pub fn start_audio_route(cfg: AudioRouteConfig) -> Result<RouteHandle, RouteErro
         sr_audio::wasapi::PIPELINE_SAMPLE_RATE,
         crate::naming::OutputContainer::Mkv,
         true,
+        Instant::now() + START_DEADLINE,
     )
 }
 
@@ -676,64 +900,127 @@ pub fn start_routes_with_options_rate_container_and_privacy(
     include_window_title: bool,
 ) -> Result<Vec<RouteHandle>, RouteError> {
     assert!(out_rate > 0, "输出采样率必须为正");
-    let mut handles: Vec<RouteHandle> = Vec::new();
+    let deadline = Instant::now() + START_DEADLINE;
+    // 009A AC-3 全路首帧屏障：先取得批次内所有路的权威首帧与冻结输出尺寸、校验编码器支持；
+    // 任一路失败则停止已开 WGC 会话，零目录、零文件、零 sidecar。
+    let mut prepared: Vec<PreparedRoute> = Vec::with_capacity(cfgs.len());
     for cfg in cfgs {
-        match start_route_impl(
+        prepared.push(prepare_and_capture_first_frame(
             cfg.target,
             cfg.video,
             cfg.audio,
             cfg.output_dir,
             encoder.as_deref(),
-            keep_segments,
-            out_rate,
-            container,
             include_window_title,
-        ) {
+            deadline,
+        )?);
+    }
+    let mut handles: Vec<RouteHandle> = Vec::with_capacity(prepared.len());
+    for prep in prepared {
+        match launch_prepared_route(prep, keep_segments, out_rate, container, deadline) {
             Ok(h) => handles.push(h),
             Err(e) => {
-                // M17/REQ-17：仅批量回滚侧显式取消/丢弃后台收尾；P1-2：取消与提交
-                // 通过提交门互斥，并在返回前 join worker 线程——确定性确认收尾线程
-                // 与 sidecar/媒体子进程已回收，杜绝迟到成品。
-                for h in &handles {
-                    h.cancel_finalize_for_rollback();
-                    ROLLBACK_CANCELS.fetch_add(1, Ordering::Release);
-                    h.request_stop();
-                    let mut outcome = h.wait_finalized(Duration::from_secs(120));
-                    if matches!(outcome, Err(RouteError::WaitTimeout)) {
-                        eprintln!(
-                            "[route] 批量回滚：收尾等待超时；继续等待 worker 终止以确认 sidecar 回收"
-                        );
-                    }
-                    h.join_worker();
-                    if matches!(outcome, Err(RouteError::WaitTimeout)) {
-                        // join 已确认线程终止：结果应在 join 前写入；再读一次（零等待）。
-                        outcome = h.wait_finalized(Duration::ZERO);
-                    }
-                    match outcome {
-                        Ok(fin) => {
-                            // 严格回滚：删除**本次事务已提交**的成品/段/收尾清单
-                            // （Ok 仅由 safe_commit 成功后返回，成品归属本事务）。
-                            let _ = std::fs::remove_file(&fin.final_path);
-                            for s in &fin.segments {
-                                let _ = std::fs::remove_file(s);
-                            }
-                            let _ = std::fs::remove_file(&fin.segment_list);
-                        }
-                        Err(e) => {
-                            // P1-1：取消/失败的收尾没有提交任何成品——预留路径可能已被
-                            // 外部文件占用，绝不能在此删除（只清理本路已见段）。
-                            eprintln!("[route] 批量回滚：后台收尾已结束（{e:?}），丢弃已见段");
-                            for s in h.segments() {
-                                let _ = std::fs::remove_file(s);
-                            }
-                        }
-                    }
+                // M17/REQ-17 + 007/REQ-6：批量回滚复用统一中止（先取消**全部**收尾 →
+                // 请求**全部**停止 → 逐一等待/join → 归属清理；ROLLBACK_CANCELS 计数
+                // 语义保留）。P1-2：取消与提交门互斥，返回前 join worker——确定性确认
+                // 收尾线程与 sidecar/媒体子进程已回收，杜绝迟到成品。
+                if let Err(cleanup) = abort_started_routes(handles) {
+                    // 原始启动失败保留并附清理失败信息（仅既有 RouteError 变体，不吞掉）。
+                    return Err(RouteError::FinalizeFailed {
+                        detail: format!("批量启动失败（{e}）；回滚清理失败: {cleanup}"),
+                    });
                 }
                 return Err(e);
             }
         }
     }
     Ok(handles)
+}
+
+/// 007/REQ-6 §3.3：中止已启动批次——先取消**全部** handle 收尾 → 请求**全部**停止
+/// → 逐一等待/join → 清理本事务产物。
+///
+/// 归属规则：`Ok(Finalized)` = 已提交（safe_commit 成功）→ 删成品/段/收尾清单
+/// （仅文件）；`Err` = 未提交 → 只清本路已见段，**绝不删除仅预留路径**（可能已被
+/// 外部占用，P1-1）。join 后重读仍 `WaitTimeout` = 收尾**未决**：保留本路已见段
+/// 并以 `Err(WaitTimeout)` 上报（不当清理成功）。路级收尾 Err 是回滚预期、不是
+/// 回滚失败——清理完成返回 `Ok(())`；清理/等待失败才返回 `Err`（既有
+/// [`RouteError`] 变体；`remove_file` 的 NotFound 视为「已清理」幂等；不吞掉、
+/// 不提前中断其余 handle 的停止与清理；worker panic 以既有变体上报）。既有批量
+/// 启动失败回滚复用本函数（ROLLBACK_CANCELS 语义不变）。
+pub fn abort_started_routes(handles: Vec<RouteHandle>) -> Result<(), RouteError> {
+    // 1) 先取消**全部** handle 收尾（与提交门互斥；ROLLBACK_CANCELS = 每路一次）。
+    for h in &handles {
+        h.cancel_finalize_for_rollback();
+        ROLLBACK_CANCELS.fetch_add(1, Ordering::Release);
+    }
+    // 2) 请求**全部**停止（快路径；worker 经 graceful_stop/sidecar 退出停捕获）。
+    for h in &handles {
+        h.request_stop();
+    }
+    // 3) 逐一等待/join/归属清理（清理错误聚合上报；NotFound 幂等；不提前返回）。
+    let mut cleanup_error: Option<RouteError> = None;
+    for h in &handles {
+        let mut outcome = h.wait_finalized(Duration::from_secs(120));
+        if matches!(outcome, Err(RouteError::WaitTimeout)) {
+            eprintln!("[route] 批量中止：收尾等待超时；继续等待 worker 终止以确认 sidecar 回收");
+        }
+        if !h.join_worker() {
+            // worker 线程 panic（异常路径）：以既有变体上报，不静默吞掉。
+            if cleanup_error.is_none() {
+                cleanup_error = Some(RouteError::Internal {
+                    detail: "批量中止：worker 线程 panic（join 观察到非正常退出）".into(),
+                });
+            }
+        }
+        if matches!(outcome, Err(RouteError::WaitTimeout)) {
+            // join 已确认线程终止：结果应在 join 前写入；再读一次（零等待）。
+            outcome = h.wait_finalized(Duration::ZERO);
+        }
+        match outcome {
+            Ok(fin) => {
+                // 严格归属：仅删除**本次事务已提交**的成品/段/收尾清单（文件语义，
+                // 不递归任意 final_path）。
+                let committed = std::iter::once(&fin.final_path)
+                    .chain(fin.segments.iter())
+                    .chain(std::iter::once(&fin.segment_list));
+                for path in committed {
+                    if let Err(e) = std::fs::remove_file(path) {
+                        if e.kind() != std::io::ErrorKind::NotFound && cleanup_error.is_none() {
+                            cleanup_error = Some(RouteError::FinalizeFailed {
+                                detail: format!("回滚清理失败（{}）: {e}", render_path(path)),
+                            });
+                        }
+                    }
+                }
+            }
+            Err(RouteError::WaitTimeout) => {
+                // 未决收尾（join 后重读仍超时）：段归属未确认——**保留**本路已见段
+                // （不在未决状态下删除），以既有变体上报未决、不当清理成功（不吞掉；
+                // 继续其余 handle 的停止与清理）。
+                if cleanup_error.is_none() {
+                    cleanup_error = Some(RouteError::WaitTimeout);
+                }
+            }
+            Err(route_err) => {
+                // 未提交：预留路径绝不删除（可能被外部占用）；只清本路已见段。
+                eprintln!("[route] 批量中止：后台收尾已结束（{route_err:?}），丢弃已见段");
+                for s in h.segments() {
+                    if let Err(e) = std::fs::remove_file(&s) {
+                        if e.kind() != std::io::ErrorKind::NotFound && cleanup_error.is_none() {
+                            cleanup_error = Some(RouteError::FinalizeFailed {
+                                detail: format!("回滚清理失败（{}）: {e}", render_path(&s)),
+                            });
+                        }
+                    }
+                }
+            }
+        }
+    }
+    match cleanup_error {
+        Some(e) => Err(e),
+        None => Ok(()),
+    }
 }
 
 /// M17/REQ-17：L2 确定性注入——remux 阶段暂停（模拟长 remux；批量回滚取消必须生效）。
@@ -1455,9 +1742,9 @@ fn audio_only_writer(
 
 enum StreamKind {
     Window(u64),
-    Monitor(u32),
+    Monitor(isize),
     MonitorRegion {
-        index: u32,
+        hmonitor: isize,
         crop: RegionCrop,
         full_width: u32,
         full_height: u32,
@@ -1518,6 +1805,8 @@ struct RunCtx {
     target_hwnd: Option<u64>,
     /// M18/REQ-24：区域显示器监视（路由线程归属，worker 结束时自然停止）。
     region_watch: Option<RegionWatch>,
+    /// 009A：运行期原生捕获停路首因（比例变化/P2/P3/目标丢失）。
+    stop_cause: CaptureStopCause,
 }
 
 /// 单条音频轨：进程环回流 → 管道写线程（写线程独占 stream，任一退出路径先停采集）。
@@ -1677,11 +1966,36 @@ impl Drop for FinalReservation {
     }
 }
 
-/// M18/REQ-22：解析区域目标（稳定 device_path / GDI szDevice → 单显示器 + 帧内 crop）。
+/// 启动会话守卫：会话目录创建后，任何未进入 worker 的返回路径都丢弃本路会话目录。
+/// 成功启动由调用方 `disarm`，随后目录所有权归 `Shared`/收尾。
+struct StartSessionGuard {
+    dir: PathBuf,
+    armed: bool,
+}
+
+impl StartSessionGuard {
+    fn new(dir: PathBuf) -> Self {
+        Self { dir, armed: true }
+    }
+
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for StartSessionGuard {
+    fn drop(&mut self) {
+        if self.armed {
+            discard_start_session(&self.dir);
+        }
+    }
+}
+
+/// M18/REQ-22 + 009B P4：解析区域目标（稳定 device_path / 唯一 GDI → HMONITOR + 帧内 crop）。
 fn resolve_region(
     display_device: &str,
     rect: RegionRect,
-) -> Result<(u32, RegionCrop, RegionWatch), RouteError> {
+) -> Result<(isize, RegionCrop, RegionWatch), RouteError> {
     let key = display_device.trim();
     if key.is_empty() {
         return Err(RouteError::TargetInvalid {
@@ -1691,22 +2005,12 @@ fn resolve_region(
     let monitors = sr_enum::monitors::list_monitors().map_err(|e| RouteError::TargetInvalid {
         detail: format!("显示器枚举失败：{e}"),
     })?;
-    let monitor = monitors
-        .into_iter()
-        .find(|m| {
-            m.device_path
-                .as_deref()
-                .is_some_and(|p| p.eq_ignore_ascii_case(key))
-                || m.gdi_device_name
-                    .as_deref()
-                    .is_some_and(|g| g.eq_ignore_ascii_case(key))
-        })
-        .ok_or_else(|| RouteError::TargetInvalid {
-            detail: format!(
-                "显示器不存在或已移除（display_device={}）",
-                redact_device_id(key)
-            ),
-        })?;
+    let monitor = sr_enum::monitors::resolve_monitor_by_key(&monitors, key).map_err(|detail| {
+        RouteError::TargetInvalid {
+            detail: format!("{detail}（display_device={}）", redact_device_id(key)),
+        }
+    })?;
+    let hmonitor = monitor.hmonitor;
     let crop = region_crop_rect(
         rect,
         monitor.x,
@@ -1730,21 +2034,51 @@ fn resolve_region(
         height: monitor.height_px,
         loss: loss.clone(),
     };
-    Ok((monitor.index, crop, watch))
+    Ok((hmonitor, crop, watch))
 }
 
-/// 启动路由核心（视频 + 可选音频轨；M3/M4 共用编排）。
-fn start_route_impl(
+/// 009A 全路首帧屏障产物：已取得权威首帧与冻结输出尺寸，尚未建目录/写文件/启 sidecar。
+struct PreparedRoute {
+    seq: u32,
+    millis: u64,
+    stream_kind: StreamKind,
+    target_name: String,
+    region_watch: Option<RegionWatch>,
+    effective_quality: VideoQuality,
+    encoder: String,
+    resolved_audio: Vec<ResolvedAudioSource>,
+    output_dir: PathBuf,
+    video: VideoCfg,
+    control: StreamControl,
+    latest: Arc<LatestFrame>,
+    stop_cause: CaptureStopCause,
+    frozen: FrozenGeometry,
+}
+
+fn map_wgc_start_err(e: StreamStartError) -> RouteError {
+    match e {
+        StreamStartError::TargetInvalid { detail } => RouteError::TargetInvalid { detail },
+        StreamStartError::ConsentDenied => RouteError::ConsentDenied,
+        StreamStartError::SourceSizeMismatch { expected, actual } => {
+            RouteError::SourceSizeMismatch { expected, actual }
+        }
+        StreamStartError::AspectUnsupported { detail } => RouteError::AspectUnsupported { detail },
+        StreamStartError::FirstFrameTimeout => RouteError::StartTimeout,
+        StreamStartError::Failed { detail } => RouteError::CaptureFailed { detail },
+    }
+}
+
+/// 阶段 1（全路首帧屏障）：目标/音源/编码器校验 → 启 WGC 捕获 → 等权威首帧并冻结尺寸。
+/// 任一步失败均在建目录/预留路径/写 manifest/启 sidecar 之前返回（零文件产出）。
+fn prepare_and_capture_first_frame(
     target: RouteTarget,
     video: VideoCfg,
     audio: Vec<AudioSourceSpec>,
     output_dir: PathBuf,
     encoder_override: Option<&str>,
-    keep_segments: bool,
-    out_rate: u32,
-    container: crate::naming::OutputContainer,
     include_window_title: bool,
-) -> Result<RouteHandle, RouteError> {
+    deadline: Instant,
+) -> Result<PreparedRoute, RouteError> {
     let start_delay = START_DELAY_MS.load(Ordering::Acquire);
     if start_delay > 0 {
         std::thread::sleep(Duration::from_millis(start_delay));
@@ -1755,7 +2089,6 @@ fn start_route_impl(
         .map(|d| d.as_millis() as u64)
         .unwrap_or(0);
 
-    // ── 目标解析（M18：区域 = 单显示器内帧内 crop；窗口/显示器路径不变） ──
     let mut region_watch: Option<RegionWatch> = None;
     let (stream_kind, target_name) = match &target {
         RouteTarget::Window { hwnd } => {
@@ -1764,12 +2097,23 @@ fn start_route_impl(
                 crate::naming::output_target_name(&title, u64::from(seq), include_window_title);
             (StreamKind::Window(*hwnd), name)
         }
-        RouteTarget::Monitor { index } => (StreamKind::Monitor(*index), format!("Monitor {index}")),
+        RouteTarget::Monitor { index } => {
+            let monitors =
+                sr_enum::monitors::list_monitors().map_err(|e| RouteError::TargetInvalid {
+                    detail: format!("显示器枚举失败：{e}"),
+                })?;
+            let monitor = sr_enum::monitors::resolve_monitor_by_index(&monitors, *index)
+                .map_err(|detail| RouteError::TargetInvalid { detail })?;
+            (
+                StreamKind::Monitor(monitor.hmonitor),
+                format!("Monitor {index}"),
+            )
+        }
         RouteTarget::Region {
             display_device,
             rect,
         } => {
-            let (index, crop, watch) = resolve_region(display_device, *rect)?;
+            let (hmonitor, crop, watch) = resolve_region(display_device, *rect)?;
             let (full_width, full_height) = (watch.width, watch.height);
             let loss = watch.loss.clone();
             let target_name = format!(
@@ -1781,7 +2125,7 @@ fn start_route_impl(
             region_watch = Some(watch);
             (
                 StreamKind::MonitorRegion {
-                    index,
+                    hmonitor,
                     crop,
                     full_width,
                     full_height,
@@ -1792,16 +2136,14 @@ fn start_route_impl(
         }
     };
     let is_region = matches!(stream_kind, StreamKind::MonitorRegion { .. });
+    let effective_quality = effective_video_quality(&target, video.quality);
 
-    // REQ-23：区域目标必须至少一个音源（命令层矩阵的管线侧兜底；不静默录无声）。
     if is_region && audio.is_empty() {
         return Err(RouteError::TargetInvalid {
             detail: "区域目标没有任何音源（REQ-23：至少选择 1 个应用/系统/麦克风音源）".into(),
         });
     }
 
-    // ── 音频源解析（M6：App=进程环回 / System=默认端点设备环回 REQ-15 / Mic=采集
-    //     设备 REQ-16；全音轨 = 给定来源列表各一条独立轨、互不混音，REQ-17）。 ──
     let app_sources: Vec<(u32, u64)> = audio
         .iter()
         .filter_map(|src| match src {
@@ -1813,7 +2155,6 @@ fn start_route_impl(
         })
         .collect();
 
-    // ── 编码器（D4 链逐级实际初始化；P2：显式设置优先且须实际初始化成功） ──
     let encoder = match encoder_override {
         Some(name) => {
             if !crate::sidecar::probe_named_encoder(name) {
@@ -1823,28 +2164,13 @@ fn start_route_impl(
         }
         None => detect_encoder().ok_or(RouteError::EncoderUnavailable)?,
     };
-    // REQ-21：区域路以真实区域尺寸初始化编码器（探测仍 256×256；不支持 → 失败不缩放/补边）。
-    if let StreamKind::MonitorRegion { crop, .. } = &stream_kind {
-        let supported = region_size_probe_override().unwrap_or_else(|| {
-            crate::sidecar::probe_encoder_size(&encoder, crop.width(), crop.height())
-        });
-        if !supported {
-            return Err(RouteError::RegionSizeUnsupported {
-                width: crop.width(),
-                height: crop.height(),
-            });
-        }
-    }
 
-    // ── 音频源身份前置校验（REQ-14/D9：激活前、快速失败） ──
     for (pid, created) in &app_sources {
         check_app_identity(*pid, *created).map_err(|e| RouteError::TargetInvalid {
             detail: format!("音频源身份校验失败: {e:?}"),
         })?;
     }
 
-    // ── M16/REQ-13：一次解析并钉住 System device_id；端点启动校验（存在且为 Render）。
-    //     必须在轨数/管道分配与输出布局之前完成 —— 失败不产生路段。 ──
     let resolved_audio =
         resolve_audio_sources(&audio, || sr_audio::wasapi::default_render_device_id())?;
     for src in &resolved_audio {
@@ -1862,6 +2188,137 @@ fn start_route_impl(
             })?;
         }
     }
+
+    let latest = LatestFrame::new();
+    let stop_cause = CaptureStopCause::new();
+    let stream_opts = StreamOptions {
+        cap: video.resolution_cap,
+        fps: video.fps,
+        cursor: video.cursor,
+        expected_source: video.expected_source,
+        latest: latest.clone(),
+        stop_cause: stop_cause.clone(),
+        region: None,
+    };
+    let control = match &stream_kind {
+        StreamKind::Window(hwnd) => wgc::start_window_stream(*hwnd, stream_opts),
+        StreamKind::Monitor(hmonitor) => wgc::start_monitor_stream_hmonitor(*hmonitor, stream_opts),
+        StreamKind::MonitorRegion {
+            hmonitor,
+            crop,
+            full_width,
+            full_height,
+            loss,
+        } => wgc::start_region_stream_hmonitor(
+            *hmonitor,
+            *full_width,
+            *full_height,
+            *crop,
+            stream_opts,
+            loss.clone(),
+        ),
+    }
+    .map_err(map_wgc_start_err)?;
+
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    let frozen = control
+        .wait_first_frame(remaining)
+        .map_err(map_wgc_start_err)?;
+
+    // AC-3/AC-4：所有视频模式统一用冻结输出尺寸探测编码器支持，不支持则显式拒绝不降档。
+    let supported = if is_region {
+        region_size_probe_override().unwrap_or_else(|| {
+            crate::sidecar::probe_encoder_size(
+                &encoder,
+                frozen.output_w,
+                frozen.output_h,
+                effective_quality,
+                video.fps,
+            )
+        })
+    } else {
+        crate::sidecar::probe_encoder_size(
+            &encoder,
+            frozen.output_w,
+            frozen.output_h,
+            effective_quality,
+            video.fps,
+        )
+    };
+    if !supported {
+        return Err(RouteError::RegionSizeUnsupported {
+            width: frozen.output_w,
+            height: frozen.output_h,
+        });
+    }
+
+    Ok(PreparedRoute {
+        seq,
+        millis,
+        stream_kind,
+        target_name,
+        region_watch,
+        effective_quality,
+        encoder,
+        resolved_audio,
+        output_dir,
+        video,
+        control,
+        latest,
+        stop_cause,
+        frozen,
+    })
+}
+
+/// 启动路由核心（单路入口：阶段 1 首帧屏障 + 阶段 2 落盘与编排）。
+fn start_route_impl(
+    target: RouteTarget,
+    video: VideoCfg,
+    audio: Vec<AudioSourceSpec>,
+    output_dir: PathBuf,
+    encoder_override: Option<&str>,
+    keep_segments: bool,
+    out_rate: u32,
+    container: crate::naming::OutputContainer,
+    include_window_title: bool,
+    deadline: Instant,
+) -> Result<RouteHandle, RouteError> {
+    let prep = prepare_and_capture_first_frame(
+        target,
+        video,
+        audio,
+        output_dir,
+        encoder_override,
+        include_window_title,
+        deadline,
+    )?;
+    launch_prepared_route(prep, keep_segments, out_rate, container, deadline)
+}
+
+/// 阶段 2：全路首帧屏障通过后，建目录/写 manifest/启 sidecar/供数/连音频/启 worker。
+fn launch_prepared_route(
+    prep: PreparedRoute,
+    keep_segments: bool,
+    out_rate: u32,
+    container: crate::naming::OutputContainer,
+    deadline: Instant,
+) -> Result<RouteHandle, RouteError> {
+    let PreparedRoute {
+        seq,
+        millis,
+        stream_kind,
+        target_name,
+        region_watch,
+        effective_quality,
+        encoder,
+        resolved_audio,
+        output_dir,
+        video,
+        control,
+        latest,
+        stop_cause,
+        frozen,
+    } = prep;
 
     // ── 输出布局（REQ-24/D12：成品名 = {ts}_{sanitize(目标名)}.mkv；纯分配禁覆盖；
     //     段/ffconcat 清单落会话临时目录 <output>/.screenrec_tmp/<session_id>；
@@ -1883,6 +2340,7 @@ fn start_route_impl(
                 detail: format!("创建会话临时目录失败: {e:?}"),
             }
         })?;
+    let mut start_session = StartSessionGuard::new(session_dir.clone());
     let route_id = format!("route-{seq}");
     let manifest = crate::recovery::SessionManifest {
         version: 1,
@@ -1953,14 +2411,12 @@ fn start_route_impl(
         })?);
     }
 
-    let (encoder_width, encoder_height) = match &stream_kind {
-        StreamKind::MonitorRegion { crop, .. } => (crop.width(), crop.height()),
-        _ => (video.canvas_w & !1, video.canvas_h & !1),
-    };
+    // 009A：编码器直接使用首帧屏障冻结的输出尺寸（无二次 & !1 取整）。
     let video_spec = VideoPipeSpec {
-        width: encoder_width,
-        height: encoder_height,
+        width: frozen.output_w,
+        height: frozen.output_h,
         fps: video.fps,
+        quality: effective_quality,
         pipe_path: pipe.name().to_string(),
     };
     let audio_pipe_specs: Vec<AudioPipeSpec> = audio_pipes
@@ -2004,6 +2460,9 @@ fn start_route_impl(
         stop: AtomicBool::new(false),
         stop_notice: Mutex::new(None),
         region_loss: region_watch.as_ref().map(|w| w.loss.clone()),
+        // 007 §3.3：区域显示器标签（首因提升 endpoint 来源）+ 停捕获状态/hook 槽位。
+        region_display_name: region_watch.as_ref().map(|w| w.display_name.clone()),
+        capture_stopping: Mutex::new(CaptureStoppingState::default()),
         capture_ended_for_tests: AtomicBool::new(false),
         force_finalize_failure: AtomicBool::new(false),
         finalize_control: crate::finalize::FinalizeControl::new(),
@@ -2021,85 +2480,86 @@ fn start_route_impl(
         worker: Mutex::new(None),
     });
 
-    // ── 捕获会话启动（回调只更新最近帧槽；管道写由 CFR 发送器执行） ──
-    let latest = LatestFrame::new();
     let target_hwnd = match &stream_kind {
         StreamKind::Window(hwnd) => Some(*hwnd),
         StreamKind::Monitor(_) | StreamKind::MonitorRegion { .. } => None,
     };
-    let control = match &stream_kind {
-        StreamKind::Window(hwnd) => wgc::start_window_stream(
-            *hwnd,
-            video_spec.width,
-            video_spec.height,
-            video_spec.fps,
-            video.cursor,
-            latest.clone(),
-        ),
-        StreamKind::Monitor(index) => wgc::start_monitor_stream(
-            *index,
-            video_spec.width,
-            video_spec.height,
-            video_spec.fps,
-            video.cursor,
-            latest.clone(),
-        ),
-        StreamKind::MonitorRegion {
-            index,
-            crop,
-            full_width,
-            full_height,
-            loss,
-        } => wgc::start_region_stream(
-            *index,
-            *full_width,
-            *full_height,
-            *crop,
-            video_spec.fps,
-            video.cursor,
-            latest.clone(),
-            loss.clone(),
-        ),
-    };
-    let control = match control {
-        Ok(c) => c,
-        Err(e) => {
+
+    // ── CFR 槽发送器（30fps 节拍：最近帧，无新帧则重复；§3.3 连续 NV12 流）。
+    //     音频管道的连接必须等发送器供数：ffmpeg 的 find_stream_info 需先读到
+    //     input 0 的数据才会开启 input 1（双输入连接序，M4 实测）。 ──
+    let ready = ReadyGate::new();
+    let mut sender = SlotSender::start(
+        pipe.clone(),
+        latest,
+        Duration::from_secs_f64(1.0 / video_spec.fps as f64),
+        shared.clone(),
+        ready.clone(),
+    );
+
+    // ── D_READY 首帧：先证明视频已实际供数，再发起 a0 连接（START-07）。
+    //     期限取批次启动入口的单一截止点（PH-02 值）；本阶段不实现完整期限仲裁。 ──
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    match ready.wait(remaining) {
+        ReadyWait::Ready => {}
+        ReadyWait::Failed => {
+            sender.stop();
+            let _ = control.stop();
             let _ = child.kill();
             let _ = child.wait();
             pipe.close();
             for p in &audio_pipes {
                 p.close();
             }
-            return Err(match e {
-                StreamStartError::TargetInvalid { detail } => RouteError::TargetInvalid { detail },
-                StreamStartError::ConsentDenied => RouteError::ConsentDenied,
-                StreamStartError::Failed { detail } => RouteError::CaptureFailed { detail },
+            // 会话目录由 StartSessionGuard 在未成功启动时统一丢弃。
+            let _ = stderr_drainer.join();
+            return Err(RouteError::StartFailed {
+                detail: "首个新鲜帧供数前视频管道写入失败或发送器已停止".into(),
             });
         }
-    };
-
-    // ── CFR 槽发送器（30fps 节拍：最近帧，无新帧则重复；§3.3 连续 NV12 流）。
-    //     音频管道的连接必须等发送器供数：ffmpeg 的 find_stream_info 需先读到
-    //     input 0 的数据才会开启 input 1（双输入连接序，M4 实测）。 ──
-    let mut sender = SlotSender::start(
-        pipe.clone(),
-        latest,
-        Duration::from_secs_f64(1.0 / video_spec.fps as f64),
-        shared.clone(),
-    );
-
-    // 音频管道连接（ffmpeg input 1..n；发送器已供数 ⇒ 连接在毫秒级完成）。
-    for (k, p) in audio_pipes.iter().enumerate() {
-        if let Err(e) = p.connect_wait(CONNECT_TIMEOUT) {
+        ReadyWait::Timeout => {
             sender.stop();
-            let _ = control.stop(); // 消费并 join 捕获线程（启动失败回滚）
+            let _ = control.stop();
             let _ = child.kill();
             let _ = child.wait();
             pipe.close();
-            p.close();
-            for q in audio_pipes.iter().skip(k + 1) {
+            for p in &audio_pipes {
+                p.close();
+            }
+            // 会话目录由 StartSessionGuard 在未成功启动时统一丢弃。
+            let _ = stderr_drainer.join();
+            return Err(RouteError::StartTimeout);
+        }
+    }
+
+    // ── 音频轨：逐轨连接 → 启动采集/写线程 → 确认首次成功供数 → 下一轨
+    //     （START-07：禁止先连完全部音频）。流式采集（App=进程环回 / System=设备环回
+    //     REQ-15 / Mic=麦克风 REQ-16，同一采集核）→ 漂移纠正（REQ-26/D7）→ 管道写线程
+    //     （f32le/输出率/2ch；音源消失 → 墙钟静音续流）。 ──
+    let mut audio_tracks: Vec<AudioTrack> = Vec::new();
+    let video_frames = sender.frame_counter();
+    let video_fps = video_spec.fps;
+    let drift_timeline = crate::epoch::Timeline::new(
+        crate::epoch::qpc_frequency(),
+        crate::epoch::qpc_now_ticks(),
+        current_unix_ms(),
+    );
+    let mut audio_iter = audio_pipes.into_iter();
+    for (k, src) in resolved_audio.iter().enumerate() {
+        let apipe = audio_iter.next().expect("音频管道与解析源同长");
+        if let Err(e) = apipe.connect_wait(CONNECT_TIMEOUT) {
+            shutdown_audio(&Mutex::new(audio_tracks));
+            sender.stop();
+            let _ = control.stop();
+            let _ = child.kill();
+            let _ = child.wait();
+            pipe.close();
+            apipe.close();
+            for q in audio_iter {
                 q.close();
             }
+            // 会话目录由 StartSessionGuard 在未成功启动时统一丢弃。
+            let _ = stderr_drainer.join();
             return Err(match e {
                 PipeConnectError::Timeout => RouteError::StartFailed {
                     detail: format!(
@@ -2109,34 +2569,21 @@ fn start_route_impl(
                 PipeConnectError::Failed { detail } => RouteError::StartFailed { detail },
             });
         }
-    }
-
-    // ── 音频轨：流式采集（App=进程环回 / System=设备环回 REQ-15 / Mic=麦克风 REQ-16，
-    //     同一采集核）→ 漂移纠正（REQ-26/D7：Timeline + DriftController + 变比重采样）
-    //     → 管道写线程（f32le/输出率/2ch；音源消失 → 墙钟静音续流，REQ-14/S3 §3.3）。
-    //     激活失败在此显式化（E_LOOPBACK_UNAVAILABLE 等）。 ──
-    let mut audio_tracks: Vec<AudioTrack> = Vec::new();
-    let video_frames = sender.frame_counter();
-    let video_fps = video_spec.fps;
-    let drift_timeline = crate::epoch::Timeline::new(
-        crate::epoch::qpc_frequency(),
-        crate::epoch::qpc_now_ticks(),
-        current_unix_ms(),
-    );
-    for (k, (src, apipe)) in resolved_audio
-        .iter()
-        .zip(audio_pipes.into_iter())
-        .enumerate()
-    {
         let started = match start_audio_stream(src) {
             Ok(s) => s,
             Err(e) => {
                 shutdown_audio(&Mutex::new(audio_tracks));
+                sender.stop();
+                let _ = control.stop();
                 let _ = child.kill();
                 let _ = child.wait();
-                sender.stop();
                 pipe.close();
                 apipe.close();
+                for q in audio_iter {
+                    q.close();
+                }
+                // 会话目录由 StartSessionGuard 在未成功启动时统一丢弃。
+                let _ = stderr_drainer.join();
                 return Err(capture_start_error(e, src));
             }
         };
@@ -2147,12 +2594,15 @@ fn start_route_impl(
         let shared_for_writer = shared.clone();
         let writer_pipe = apipe.clone();
         let writer_frames = video_frames.clone();
+        let track_ready = ReadyGate::new();
+        let writer_ready = track_ready.clone();
         let writer = {
-            std::thread::Builder::new()
+            let spawned = std::thread::Builder::new()
                 .name(format!("sr-audio-pipe-{k}"))
                 .spawn(move || {
                     // 写线程独占 stream：任一退出路径先停采集（join 内部线程）再返回。
                     let mut stream = Some(started.stream);
+                    let mut audio_ready = false;
                     // M16/REQ-12：显式端点 → 订阅失效通知（IMMNotificationClient 分发；
                     // 测试注入走同一分发路径）。System/Mic/App 仍由 HRESULT 路径覆盖。
                     let endpoint_monitor = endpoint_watch
@@ -2198,6 +2648,9 @@ fn start_route_impl(
                                 if diag_on {
                                     diag.report(k, "endpoint-lost");
                                 }
+                                if !audio_ready {
+                                    writer_ready.mark_failed();
+                                }
                                 return;
                             }
                         }
@@ -2213,6 +2666,9 @@ fn start_route_impl(
                             ) as u64;
                             if diag_on {
                                 diag.report(k, "stop");
+                            }
+                            if !audio_ready {
+                                writer_ready.mark_failed();
                             }
                             return;
                         }
@@ -2248,7 +2704,14 @@ fn start_route_impl(
                                             if diag_on {
                                                 diag.report(k, "write-error");
                                             }
+                                            if !audio_ready {
+                                                writer_ready.mark_failed();
+                                            }
                                             return;
+                                        }
+                                        if !audio_ready {
+                                            writer_ready.mark_ready();
+                                            audio_ready = true;
                                         }
                                         if let Some(t) = t_write {
                                             diag.on_write(t);
@@ -2301,6 +2764,9 @@ fn start_route_impl(
                                 if diag_on {
                                     diag.report(k, "endpoint-lost");
                                 }
+                                if !audio_ready {
+                                    writer_ready.mark_failed();
+                                }
                                 return;
                             }
                             Some(StreamEvent::Error(e)) => {
@@ -2321,21 +2787,76 @@ fn start_route_impl(
                                 if diag_on {
                                     diag.report(k, "capture-error");
                                 }
+                                if !audio_ready {
+                                    writer_ready.mark_failed();
+                                }
                                 return;
                             }
                             None => {}
                         }
                     }
-                })
-                .map_err(|e| RouteError::Internal {
-                    detail: format!("启动音频写线程失败: {e}"),
-                })?
+                });
+            match spawned {
+                Ok(writer) => writer,
+                Err(e) => {
+                    shutdown_audio(&Mutex::new(audio_tracks));
+                    sender.stop();
+                    let _ = control.stop();
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    pipe.close();
+                    apipe.close();
+                    for q in audio_iter {
+                        q.close();
+                    }
+                    let _ = stderr_drainer.join();
+                    return Err(RouteError::Internal {
+                        detail: format!("启动音频写线程失败: {e}"),
+                    });
+                }
+            }
         };
         audio_tracks.push(AudioTrack {
             stop_writer,
             writer: Some(writer),
             pipe: apipe,
         });
+
+        // 本轨首次成功写后才连接/启动下一轨（START-07）。
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        match track_ready.wait(remaining) {
+            ReadyWait::Ready => {}
+            ReadyWait::Failed => {
+                shutdown_audio(&Mutex::new(audio_tracks));
+                sender.stop();
+                let _ = control.stop();
+                let _ = child.kill();
+                let _ = child.wait();
+                pipe.close();
+                for q in audio_iter {
+                    q.close();
+                }
+                // 会话目录由 StartSessionGuard 在未成功启动时统一丢弃。
+                let _ = stderr_drainer.join();
+                return Err(RouteError::StartFailed {
+                    detail: format!("音轨 a{k} 首次供数前写入失败或发送器已停止"),
+                });
+            }
+            ReadyWait::Timeout => {
+                shutdown_audio(&Mutex::new(audio_tracks));
+                sender.stop();
+                let _ = control.stop();
+                let _ = child.kill();
+                let _ = child.wait();
+                pipe.close();
+                for q in audio_iter {
+                    q.close();
+                }
+                // 会话目录由 StartSessionGuard 在未成功启动时统一丢弃。
+                let _ = stderr_drainer.join();
+                return Err(RouteError::StartTimeout);
+            }
+        }
     }
 
     // ── worker 线程：停止/退出监听 + EOF 优雅停止 + 后台 concat 收尾 ──
@@ -2354,8 +2875,11 @@ fn start_route_impl(
                 finalize_list: segment_list.with_extension("finalize.ffconcat"),
                 target_hwnd,
                 region_watch,
+                stop_cause,
             });
             let _ = stderr_drainer.join();
+            // 007/REQ-6：worker 结束幂等兜底（保证停捕获 hook 恰触发一次）。
+            worker_shared.begin_capture_stopping();
             worker_shared.set_result(outcome);
         })
         .map_err(|e| RouteError::Internal {
@@ -2365,6 +2889,7 @@ fn start_route_impl(
         *slot = Some(worker);
     }
     std::mem::forget(final_reservation); // 预留移交后台收尾（成功/失败由 finalize 守卫释放）
+    start_session.disarm();
 
     invoke_route_started_hook(&shared.final_path);
     Ok(RouteHandle { shared })
@@ -2453,6 +2978,8 @@ fn run_worker(ctx: RunCtx) -> Result<Finalized, RouteError> {
             if sr_audio::wasapi::diag_enabled() {
                 eprintln!("[diag-route] stop path: sidecar exited code={code}");
             }
+            // 007/REQ-6：停捕获开始（stop_capture 之前触发停捕获 hook；幂等）。
+            ctx.shared.begin_capture_stopping();
             stop_capture(&ctx.control);
             shutdown_audio(&ctx.audio);
             if code == 0 {
@@ -2471,13 +2998,19 @@ fn run_worker(ctx: RunCtx) -> Result<Finalized, RouteError> {
             }
         }
         if capture_ended(&ctx.shared, &ctx.control) {
-            let notice = ctx.region_watch.as_ref().and_then(|watch| {
+            if let Some((code, detail)) = ctx.stop_cause.get() {
+                let endpoint = ctx.region_watch.as_ref().map(|w| w.display_name.clone());
+                ctx.shared.set_stop_notice(StopNotice {
+                    code: code.to_string(),
+                    endpoint,
+                    detail,
+                });
+            } else if let Some((endpoint, detail)) = ctx.region_watch.as_ref().and_then(|watch| {
                 watch
                     .loss
                     .get()
                     .map(|reason| (watch.display_name.clone(), reason))
-            });
-            if let Some((endpoint, detail)) = notice {
+            }) {
                 ctx.shared.set_stop_notice(StopNotice {
                     code: "E_TARGET_LOST".to_string(),
                     endpoint: Some(endpoint),
@@ -2528,6 +3061,8 @@ fn run_worker(ctx: RunCtx) -> Result<Finalized, RouteError> {
 /// 停捕获 → 停发 → EOF → 等 sidecar（超时强杀）→ 收尾。EOF 后非零退出仍归 E_SIDECAR_EXIT。
 fn graceful_stop(ctx: RunCtx) -> Result<Finalized, RouteError> {
     let diag = sr_audio::wasapi::diag_enabled();
+    // 007/REQ-6：停捕获开始——先触发停捕获 hook（stop_capture/remux 之前；幂等）。
+    ctx.shared.begin_capture_stopping();
     stop_capture(&ctx.control);
     if diag {
         eprintln!("[diag-route] graceful: capture stopped");
@@ -2855,6 +3390,19 @@ fn finalize(ctx: &RunCtx) -> Result<Finalized, RouteError> {
 ///
 /// `keep_segments=true`：保留原段（调试/排查）；false：递归删除会话目录。删除失败
 /// （文件占用/权限等）只记录日志并保留现场——调用方不得因此把路由判失败。
+/// 启动失败：丢弃本路会话目录，避免恢复扫描把未提交会话当作孤儿。
+fn discard_start_session(session_dir: &Path) {
+    if !session_dir.is_dir() {
+        return;
+    }
+    if let Err(e) = crate::recovery::discard_session(session_dir) {
+        eprintln!(
+            "[route] 启动失败清理会话目录失败（保留 {}）：{e:?}",
+            render_path(session_dir)
+        );
+    }
+}
+
 fn cleanup_session_after_finalize(session_dir: &Path, keep_segments: bool) {
     if keep_segments || !session_dir.is_dir() {
         return;
@@ -3002,6 +3550,52 @@ fn window_title(hwnd: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unit_start_session_guard_discards_unarmed_start() {
+        let (root, session) = temp_session("start-guard-drop");
+        {
+            let _guard = StartSessionGuard::new(session.clone());
+        }
+        assert!(!session.exists(), "未成功启动的会话目录应被守卫丢弃");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn unit_start_session_guard_disarm_keeps_session() {
+        let (root, session) = temp_session("start-guard-disarm");
+        {
+            let mut guard = StartSessionGuard::new(session.clone());
+            guard.disarm();
+        }
+        assert!(session.exists(), "成功启动后守卫不得删除会话目录");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn unit_ready_gate_times_out_until_first_frame() {
+        let ready = ReadyGate::new();
+        assert!(matches!(
+            ready.wait(Duration::from_millis(20)),
+            ReadyWait::Timeout
+        ));
+        ready.mark_ready();
+        assert!(matches!(ready.wait(Duration::ZERO), ReadyWait::Ready));
+    }
+
+    #[test]
+    fn unit_ready_gate_failure_wakes_waiter() {
+        let ready = ReadyGate::new();
+        let waiter = {
+            let ready = ready.clone();
+            std::thread::spawn(move || ready.wait(Duration::from_secs(1)))
+        };
+        ready.mark_failed();
+        assert!(matches!(
+            waiter.join().expect("等待线程"),
+            ReadyWait::Failed
+        ));
+    }
 
     /// M14 单元测试夹具：`<temp>/.screenrec_tmp/sess-1` 内含清单与一个段。
     fn temp_session(tag: &str) -> (PathBuf, PathBuf) {
@@ -3360,6 +3954,597 @@ mod tests {
                 );
             }
             other => panic!("麦克风不可用应映射 CaptureFailed（得到 {other:?}）"),
+        }
+    }
+
+    // ─────────────────── 007/TDD-B1（REQ-6/7）：管线生命周期/批量中止/首因仲裁 ───────────────────
+    //
+    // 契约（specs/007-region-recording-controls.md §3.3；供绿阶段实现）：
+    // - **生产 API** `pub fn abort_started_routes(handles: Vec<RouteHandle>)` `-> Result<(), RouteError>`：
+    //   先取消**全部** handle 收尾 → 请求**全部**停止 → 逐一等待/join → 清理本事务产物
+    //   （Ok(Finalized) = 已提交 → 删成品/段/收尾清单；Err = 未提交 → 只清本路已见段，
+    //   **绝不删除仅预留路径**）。清理完成返回 Ok(())——路级收尾 Err 是回滚预期、不是
+    //   回滚失败；清理/等待失败才返回 Err。既有 start_routes 批量回滚复用本函数。
+    // - **生产 API** `RouteHandle::on_capture_stopping(Box<dyn FnOnce() + Send + 'static>) -> bool`：
+    //   单一 one-shot hook。停捕获开始前注册 → `true`（不立即执行）；已开始 → 在
+    //   生命周期锁**外**立即执行并返回 `false`。触发时不得持锁执行 hook。
+    // - **生产 API** `RouteHandle::request_stop_with_notice(StopNotice)`：带原因停止。
+    //   首因为空时于 notice 仲裁锁内先检查已 latch 的 region_loss → 提升为
+    //   `E_TARGET_LOST`（endpoint=Shared 保存的显示器标签，detail=latch 原因），
+    //   否则接纳本次原因；首因 first-write；同时请求停止。
+    // - **私有内部** `Shared::begin_capture_stopping(&self)`（生产；run_worker 的
+    //   sidecar 退出路径与 graceful_stop 在 stop_capture/remux 之前调用；worker 结束
+    //   幂等兜底）：标记停捕获开始并触发已注册 hook（锁外、恰一次）。
+    // - **cfg(test) 夹具已在本模块实现**（`impl Shared::for_lifecycle_tests`，生产代码
+    //   不得调用）。该夹具固定 Green 必须新增的**恰好两个** Shared 字段：
+    //   ① `region_display_name: Option<String>`（区域显示器标签；首因提升 endpoint 来源）；
+    //   ② `capture_stopping: Mutex<CaptureStoppingState>`，其中状态类型由实现选择但
+    //   **必须实现 `Default`**（停捕获 begun 标志 + one-shot hook 槽位）。
+    //   除这两个字段外 Green 不得再新增 Shared 字段（更多状态并入状态类型内部）。
+    mod lifecycle_b1_tests {
+        use std::sync::atomic::AtomicUsize;
+        use std::sync::Barrier;
+
+        use super::super::*;
+
+        fn lifecycle_root(tag: &str) -> PathBuf {
+            static SEQ: AtomicUsize = AtomicUsize::new(0);
+            let n = SEQ.fetch_add(1, Ordering::Relaxed);
+            let root =
+                std::env::temp_dir().join(format!("sr_007_b1_{tag}_{}_{n}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&root);
+            std::fs::create_dir_all(&root).expect("创建生命周期夹具根目录");
+            root
+        }
+
+        fn region_shared(tag: &str, label: &str) -> (Arc<Shared>, RouteHandle) {
+            let root = lifecycle_root(tag);
+            let shared = Shared::for_lifecycle_tests(
+                tag,
+                &root,
+                Some((label.to_string(), CaptureLossLatch::new())),
+            );
+            let handle = RouteHandle {
+                shared: shared.clone(),
+            };
+            (shared, handle)
+        }
+
+        fn plain_shared(tag: &str) -> (Arc<Shared>, RouteHandle) {
+            let root = lifecycle_root(tag);
+            let shared = Shared::for_lifecycle_tests(tag, &root, None);
+            let handle = RouteHandle {
+                shared: shared.clone(),
+            };
+            (shared, handle)
+        }
+
+        fn notice(code: &str, detail: &str) -> StopNotice {
+            StopNotice {
+                code: code.to_string(),
+                endpoint: None,
+                detail: detail.to_string(),
+            }
+        }
+
+        /// TDD-B1 cfg(test) 夹具构造器（完整实现；生产代码不得调用）。
+        ///
+        /// 布局：output_dir = session_dir = `<root>/.screenrec_tmp/s-<tag>`（已创建）；
+        /// final_path = `<root>/final_<tag>.mkv`（不创建文件）；seg_prefix 按 tag 唯一。
+        /// `region = Some((显示标签, 闩锁))` 构造区域路（`latch_region_loss_for_tests`
+        /// 可用、首因提升有标签来源）；None = 无区域闩锁且无标签。
+        ///
+        /// **钉子（字段名/类型约束由本夹具固定，Green 按此实现）**：除既有字段外，
+        /// Shared 恰好新增以下两个字段——
+        /// ① `region_display_name: Option<String>`：区域显示器标签；
+        /// ② `capture_stopping: Mutex<S>`，`S: Default`（停捕获 begun 标志 + one-shot
+        ///    hook 槽位；具体状态类型由实现选择）。不得新增其他 Shared 字段。
+        impl Shared {
+            fn for_lifecycle_tests(
+                tag: &str,
+                root: &Path,
+                region: Option<(String, CaptureLossLatch)>,
+            ) -> Arc<Shared> {
+                let session_dir = root.join(".screenrec_tmp").join(format!("s-{tag}"));
+                std::fs::create_dir_all(&session_dir).expect("创建夹具会话目录");
+                let region_display_name = region.as_ref().map(|(label, _)| label.clone());
+                let region_loss = region.map(|(_, latch)| latch);
+                Arc::new(Shared {
+                    stop: AtomicBool::new(false),
+                    stop_notice: Mutex::new(None),
+                    region_loss,
+                    region_display_name,
+                    capture_stopping: Mutex::new(Default::default()),
+                    capture_ended_for_tests: AtomicBool::new(false),
+                    force_finalize_failure: AtomicBool::new(false),
+                    finalize_control: crate::finalize::FinalizeControl::new(),
+                    container: crate::naming::OutputContainer::Mkv,
+                    output_dir: session_dir.clone(),
+                    session_dir,
+                    route_id: format!("route-b1-{tag}"),
+                    final_path: root.join(format!("final_{tag}.mkv")),
+                    keep_segments: false,
+                    seg_prefix: format!("b1_{tag}_"),
+                    result: Mutex::new(None),
+                    cond: Condvar::new(),
+                    stderr_tail: Arc::new(Mutex::new(String::new())),
+                    send_error: Mutex::new(None),
+                    worker: Mutex::new(None),
+                })
+            }
+        }
+
+        /// REQ-6/§3.3：`on_capture_stopping` one-shot；迟到注册锁外立即执行并返回
+        /// false；幂等兜底不二次执行；触发时不得持生命周期锁（hook 重入注册不死锁）。
+        #[test]
+        fn unit_on_capture_stopping_one_shot_and_late_attach() {
+            let (shared, handle) = plain_shared("hook");
+
+            // 注册成功：true，且未开始停捕获前不得执行。
+            let fired = Arc::new(AtomicUsize::new(0));
+            let fired_clone = fired.clone();
+            assert!(
+                handle.on_capture_stopping(Box::new(move || {
+                    fired_clone.fetch_add(1, Ordering::Release);
+                })),
+                "§3.3：停捕获开始前注册应返回 true"
+            );
+            assert_eq!(
+                fired.load(Ordering::Acquire),
+                0,
+                "注册本身不得执行 hook（仅停捕获开始时执行）"
+            );
+
+            // 停捕获开始 → hook 恰好执行一次；重复 begin（worker 结束兜底）不二次执行。
+            shared.begin_capture_stopping();
+            assert_eq!(
+                fired.load(Ordering::Acquire),
+                1,
+                "§3.3：停捕获开始时应执行一次 hook"
+            );
+            shared.begin_capture_stopping();
+            assert_eq!(
+                fired.load(Ordering::Acquire),
+                1,
+                "§3.3：幂等兜底——begin 重复调用不得二次执行 hook"
+            );
+
+            // 迟到注册：立即（同步、锁外）执行并返回 false。
+            let late_fired = Arc::new(AtomicUsize::new(0));
+            let late_clone = late_fired.clone();
+            let late_ret = handle.on_capture_stopping(Box::new(move || {
+                late_clone.fetch_add(1, Ordering::Release);
+            }));
+            assert!(!late_ret, "§3.3：停捕获已开始 → 迟到注册返回 false");
+            assert_eq!(
+                late_fired.load(Ordering::Acquire),
+                1,
+                "§3.3：迟到注册必须立即执行（锁外），不得丢弃或延后"
+            );
+
+            // 重入安全：hook 执行期间再次注册不得死锁（不得持锁执行 hook）。
+            // 场景在独立线程运行，5s 未完成即判失败（把潜在死锁转为可诊断失败）。
+            let (shared2, _handle2) = plain_shared("hook-reentrant");
+            let (done_tx, done_rx) = std::sync::mpsc::channel::<(usize, Option<bool>)>();
+            std::thread::spawn(move || {
+                let h_outer = RouteHandle {
+                    shared: shared2.clone(),
+                };
+                let h_inner = RouteHandle {
+                    shared: shared2.clone(),
+                };
+                let ret_slot = Arc::new(Mutex::new(None::<bool>));
+                let ret_clone = ret_slot.clone();
+                let registered = h_outer.on_capture_stopping(Box::new(move || {
+                    // 重入：停捕获已开始 → 本次注册应立即执行并返回 false，且不得死锁。
+                    let inner_ran = Arc::new(AtomicUsize::new(0));
+                    let ir = inner_ran.clone();
+                    let r = h_inner.on_capture_stopping(Box::new(move || {
+                        ir.fetch_add(1, Ordering::Release);
+                    }));
+                    *ret_clone.lock().unwrap() = Some(r);
+                }));
+                assert!(registered, "未开始停捕获 → 外层注册应返回 true");
+                shared2.begin_capture_stopping();
+                // begin 同步执行 hook；读取重入注册的回传结果。
+                let r = ret_slot.lock().unwrap().take();
+                let _ = done_tx.send((1usize, r));
+            });
+            let (outer_ran, inner_ret) = done_rx
+                .recv_timeout(Duration::from_secs(5))
+                .expect("§3.3：hook 须在无锁环境下完成——重入注册疑似死锁（不得持锁执行 hook）");
+            assert_eq!(outer_ran, 1, "外层 hook 应执行一次");
+            assert_eq!(
+                inner_ret,
+                Some(false),
+                "重入注册处于停捕获已开始状态 → 立即执行且返回 false"
+            );
+        }
+
+        /// REQ-7/§3.3：首因仲裁——已 latch 的目标丢失优先提升为 E_TARGET_LOST
+        /// （endpoint=显示器标签），压过后到的边框故障原因；first-write；带原因停止
+        /// 同时请求停止。
+        #[test]
+        fn unit_stop_notice_first_write_and_region_loss_promotion() {
+            let (shared, handle) = region_shared("notice", "DELL U2720Q");
+            assert_eq!(handle.stop_notice(), None, "初始无首因");
+
+            // 目标丢失先 latch；随后边框健康故障请求停止 → 提升为 E_TARGET_LOST 首因。
+            handle.latch_region_loss_for_tests("区域生产者已关闭");
+            handle.request_stop_with_notice(notice("E_REGION_BORDER_LOST", "边框健康失效"));
+            let first = handle
+                .stop_notice()
+                .expect("带原因停止后应有首因（提升后）");
+            assert_eq!(
+                first.code, "E_TARGET_LOST",
+                "REQ-7：已 latch 的目标丢失优先于后到边框故障成为停止首因"
+            );
+            assert_eq!(
+                first.endpoint.as_deref(),
+                Some("DELL U2720Q"),
+                "§3.3：endpoint 使用 Shared 保存的显示器标签"
+            );
+            assert!(
+                first.detail.contains("区域生产者已关闭"),
+                "REQ-7：detail 保留 latch 原因（得到 {}）",
+                first.detail
+            );
+            assert!(
+                shared.stop.load(Ordering::Acquire),
+                "§3.3：带原因停止必须同时请求停止"
+            );
+
+            // 首因 first-write：后到原因不得覆盖提升后的首因。
+            handle.request_stop_with_notice(notice("E_ENDPOINT_GONE", "端点后到失效"));
+            let again = handle.stop_notice().expect("首因仍在");
+            assert_eq!(
+                again.code, "E_TARGET_LOST",
+                "first-write：首因不被后到原因覆盖"
+            );
+            assert_eq!(again.detail, first.detail, "首因内容不变");
+        }
+
+        /// REQ-7/§3.3：普通 stop 与 notice 读取也做提升——先见 shared.stop 不得漏掉
+        /// 已 latch 首因；已有真实首因时后 latch 不覆盖；读取幂等。
+        #[test]
+        fn unit_stop_notice_plain_stop_and_read_promotion() {
+            let (_shared, handle) = region_shared("plainstop", "LG 27GL850");
+            handle.request_stop();
+            assert_eq!(
+                handle.stop_notice(),
+                None,
+                "未 latch 且无原因：普通停止不产生首因"
+            );
+
+            // latch 发生在普通停止之后 → 读取时提升（不因先见 stop 而漏掉首因）。
+            handle.latch_region_loss_for_tests("显示器几何变化");
+            let promoted = handle
+                .stop_notice()
+                .expect("REQ-7：读取时必须提升已 latch 的目标丢失首因");
+            assert_eq!(promoted.code, "E_TARGET_LOST");
+            assert_eq!(promoted.endpoint.as_deref(), Some("LG 27GL850"));
+            assert!(promoted.detail.contains("显示器几何变化"));
+            // 读取幂等：重复读取结果一致（不消耗、不改变）。
+            assert_eq!(handle.stop_notice(), Some(promoted), "读取幂等");
+
+            // 对照：真实首因已写入时，其后**真实 latch** 的目标丢失不得覆盖（first-write）。
+            // （区域夹具：latch_region_loss_for_tests 真正写入闩锁，验证已有首因不被覆盖。）
+            let (_s2, handle2) = region_shared("firstwrite", "BENQ PD2700U");
+            handle2.request_stop_with_notice(notice("E_STOP_CAUSE_A", "原因A先到"));
+            handle2.latch_region_loss_for_tests("后到 latch");
+            let n = handle2.stop_notice().expect("首因保留");
+            assert_eq!(
+                (n.code.as_str(), n.detail.as_str()),
+                ("E_STOP_CAUSE_A", "原因A先到"),
+                "已有真实首因时不被后到 latch 覆盖"
+            );
+        }
+
+        /// REQ-7/§3.3：并发原因按串行仲裁——无 latch 时恰一个原因胜出且字段成对
+        /// 一致（不混写）；已 latch 时任意交错终态恒为 E_TARGET_LOST + 标签。
+        #[test]
+        fn unit_stop_notice_concurrent_first_write_serialized() {
+            // 无 latch：两路原因并发 → 单一胜出者，code/detail 成对。
+            let (_shared, handle) = plain_shared("race");
+            let start = Arc::new(Barrier::new(8));
+            let mut threads = Vec::new();
+            for i in 0..8 {
+                let h = RouteHandle {
+                    shared: handle.shared.clone(),
+                };
+                let b = start.clone();
+                threads.push(std::thread::spawn(move || {
+                    b.wait();
+                    if i % 2 == 0 {
+                        h.request_stop_with_notice(notice("E_CAUSE_X", "cause-x"));
+                    } else {
+                        h.request_stop_with_notice(notice("E_CAUSE_Y", "cause-y"));
+                    }
+                }));
+            }
+            for t in threads {
+                t.join().expect("并发写线程");
+            }
+            let winner = handle.stop_notice().expect("并发后必有首因");
+            let consistent = (winner.code == "E_CAUSE_X" && winner.detail == "cause-x")
+                || (winner.code == "E_CAUSE_Y" && winner.detail == "cause-y");
+            assert!(
+                consistent,
+                "§3.3：首因字段必须成对一致（串行仲裁，不混写；得到 {winner:?}）"
+            );
+
+            // 已 latch：并发混合（带原因停止/普通停止/读取）→ 终态恒为 E_TARGET_LOST。
+            let (_shared2, handle2) = region_shared("race-latched", "AOC 24G2");
+            handle2.latch_region_loss_for_tests("并发期间目标丢失");
+            let start2 = Arc::new(Barrier::new(8));
+            let mut threads2 = Vec::new();
+            for i in 0..8 {
+                let h = RouteHandle {
+                    shared: handle2.shared.clone(),
+                };
+                let b = start2.clone();
+                threads2.push(std::thread::spawn(move || {
+                    b.wait();
+                    match i % 4 {
+                        0 => h.request_stop_with_notice(notice("E_BORDER_FAULT", "边框故障")),
+                        1 => h.request_stop_with_notice(notice("E_ENDPOINT_GONE", "端点失效")),
+                        2 => h.request_stop(),
+                        _ => {
+                            let _ = h.stop_notice();
+                        }
+                    }
+                }));
+            }
+            for t in threads2 {
+                t.join().expect("并发混合线程");
+            }
+            let final_notice = handle2.stop_notice().expect("终态必有首因");
+            assert_eq!(
+                final_notice.code, "E_TARGET_LOST",
+                "REQ-7：已 latch 目标丢失在任意并发交错下都是首因"
+            );
+            assert_eq!(final_notice.endpoint.as_deref(), Some("AOC 24G2"));
+        }
+
+        /// REQ-6/§3.3：空批次中止直接成功。
+        #[test]
+        fn unit_abort_routes_empty_ok() {
+            assert!(
+                abort_started_routes(Vec::new()).is_ok(),
+                "§3.3：空批次 abort_started_routes 应返回 Ok(())"
+            );
+        }
+
+        /// REQ-6/§3.3：事务归属清理——已提交（Ok(Finalized)）才删成品/段/清单；
+        /// 未提交（Err）只清本路已见段，被外部占用的预留名绝不能删除；
+        /// 同批混合（commit-vs-cancel）逐路按归属处理；清理完成返回 Ok(())。
+        #[test]
+        fn unit_abort_routes_cleanup_ownership_and_foreign_reserved_path() {
+            let root = lifecycle_root("abort-own");
+
+            // 已提交路：成品/段/收尾清单都真实存在 → 全部清理（归属本事务）。
+            let committed = Shared::for_lifecycle_tests("abort-commit", &root, None);
+            let committed_final = committed.final_path.clone();
+            std::fs::write(&committed_final, b"committed-final").expect("写成品位");
+            let committed_seg = committed
+                .output_dir
+                .join(format!("{}00000.mkv", committed.seg_prefix));
+            std::fs::write(&committed_seg, b"segment-bytes").expect("写已提交段");
+            let committed_list = committed
+                .output_dir
+                .join(format!("{}segments.ffconcat", committed.seg_prefix));
+            std::fs::write(&committed_list, b"ffconcat-list").expect("写收尾清单");
+            committed.set_result(Ok(Finalized {
+                final_path: committed_final.clone(),
+                segment_list: committed_list.clone(),
+                segments: vec![committed_seg.clone()],
+                stop_notice: None,
+            }));
+
+            // 未提交路：收尾被取消（Err）——预留名被外部文件占用，绝不能删除；
+            // 本路已见段仍需清理。
+            let cancelled = Shared::for_lifecycle_tests("abort-cancel", &root, None);
+            let foreign_reserved = cancelled.final_path.clone();
+            std::fs::write(&foreign_reserved, b"foreign-occupied").expect("外部占用预留名");
+            let own_seg = cancelled
+                .output_dir
+                .join(format!("{}00000.mkv", cancelled.seg_prefix));
+            std::fs::write(&own_seg, b"segment-bytes").expect("写本路已见段");
+            cancelled.set_result(Err(RouteError::FinalizeFailed {
+                detail: "回滚取消（测试夹具）".into(),
+            }));
+
+            abort_started_routes(vec![
+                RouteHandle { shared: committed },
+                RouteHandle { shared: cancelled },
+            ])
+            .expect("REQ-6：清理完成应返回 Ok(())——路级收尾 Err 是回滚预期，不是回滚失败");
+
+            assert!(
+                !committed_final.exists(),
+                "REQ-6：Ok(Finalized)=已提交成品归属本事务 → 必须删除"
+            );
+            assert!(
+                !committed_seg.exists() && !committed_list.exists(),
+                "REQ-6：已提交路的段/收尾清单必须清理"
+            );
+            assert!(
+                foreign_reserved.exists(),
+                "REQ-6/P1-1：未提交路仅预留名被外部占用 → 绝不能删除"
+            );
+            assert!(!own_seg.exists(), "REQ-6：未提交路的本事务已见段仍需清理");
+        }
+
+        /// REQ-6/§3.3：清理失败必须以 RouteError 上报（不吞掉）；失败时不得递归
+        /// 删除 final_path 目录内容（成品删除仅限本事务提交的**文件**；目录/外来
+        /// 内容不动——不引入任意 final_path 的递归清理）。
+        #[test]
+        fn unit_abort_routes_cleanup_error_propagates_without_recursive_delete() {
+            let root = lifecycle_root("abort-cleanup-err");
+            let shared = Shared::for_lifecycle_tests("cleanup-err", &root, None);
+            // 事务上报 Ok(Finalized)，但成品路径被替换为**目录**（内含哨兵）——
+            // remove_file 必失败（目录不可当文件删除）。
+            let final_dir = shared.final_path.clone();
+            std::fs::create_dir_all(&final_dir).expect("创建成品位目录");
+            let sentinel = final_dir.join("sentinel.txt");
+            std::fs::write(&sentinel, b"foreign-sentinel").expect("写哨兵");
+            let list = shared.output_dir.join("segments-cleanup-err.ffconcat");
+            std::fs::write(&list, b"ffconcat").expect("写可删清单");
+            shared.set_result(Ok(Finalized {
+                final_path: final_dir.clone(),
+                segment_list: list.clone(),
+                segments: Vec::new(),
+                stop_notice: None,
+            }));
+
+            let res = abort_started_routes(vec![RouteHandle { shared }]);
+            assert!(
+                res.is_err(),
+                "REQ-6/§3.3：清理失败必须以 RouteError 上报，不得吞掉（得到 {res:?}）"
+            );
+            assert!(
+                final_dir.is_dir() && sentinel.exists(),
+                "REQ-6：清理失败不得递归删除 final_path（目录与哨兵必须保留：{}）",
+                final_dir.display()
+            );
+        }
+
+        /// REQ-6/§3.3（§5 点名）：先取消**全部** handle 收尾，再请求停止并逐一等待。
+        /// 观察者线程只在两路都已取消后才放行收尾结果；错误顺序（逐路取消→等待）
+        /// 会在 5s 兜底后放行并使断言失败。
+        #[test]
+        fn unit_abort_routes_cancels_all_before_wait() {
+            let root = lifecycle_root("abort-order");
+            let a = Shared::for_lifecycle_tests("abort-order-a", &root, None);
+            let b = Shared::for_lifecycle_tests("abort-order-b", &root, None);
+
+            let (flag_tx, flag_rx) = std::sync::mpsc::channel::<bool>();
+            let a_watch = a.clone();
+            let b_watch = b.clone();
+            let watcher = std::thread::spawn(move || {
+                let deadline = Instant::now() + Duration::from_secs(5);
+                let mut both_cancelled = false;
+                loop {
+                    if a_watch.finalize_control.is_cancelled()
+                        && b_watch.finalize_control.is_cancelled()
+                    {
+                        both_cancelled = true;
+                        break;
+                    }
+                    if Instant::now() >= deadline {
+                        // 兜底放行：让错误顺序也能结束（断言随后失败），不挂死 120s。
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                // 无论顺序如何都放行结果，避免错误实现长阻塞。
+                a_watch.set_result(Err(RouteError::FinalizeFailed {
+                    detail: "abort-order 夹具".into(),
+                }));
+                b_watch.set_result(Err(RouteError::FinalizeFailed {
+                    detail: "abort-order 夹具".into(),
+                }));
+                flag_tx.send(both_cancelled).ok();
+            });
+
+            abort_started_routes(vec![
+                RouteHandle { shared: a.clone() },
+                RouteHandle { shared: b.clone() },
+            ])
+            .expect("REQ-6：夹具批次中止应完成清理");
+
+            let both_cancelled_before_results = flag_rx.recv_timeout(Duration::from_secs(10)).ok();
+            watcher.join().expect("观察者线程");
+            assert_eq!(
+                both_cancelled_before_results,
+                Some(true),
+                "REQ-6：必须先取消全部 handle 收尾再逐一等待（检测到先等待/逐路处理）"
+            );
+            assert!(
+                a.stop.load(Ordering::Acquire) && b.stop.load(Ordering::Acquire),
+                "REQ-6：中止必须请求全部停止"
+            );
+        }
+
+        // ─────────────── B1 Green 首轮复核回归（v3；生产行为缺口，非夹具缺失） ───────────────
+
+        /// REQ-7/§3.3 单一仲裁器回归（复核发现①）：内部生产者路径（端点失效/捕获
+        /// 丢失/区域轮询调用点）写停止原因时同样必须经过首因仲裁——已 latch 的目标
+        /// 丢失优先提升，不得绕过仲裁直写后以端点原因冒充首因。
+        /// 当前缺口：`set_stop_notice` 仍是旧 first-write（无提升），生产者调用点
+        /// 继续直调；本用例用既有内部写入函数模拟真实生产者，必须失败以驱动收敛。
+        #[test]
+        fn unit_set_stop_notice_producer_path_promotes_latched_target_loss() {
+            let (_shared, handle) = region_shared("producer-arb", "DELL U2720Q");
+            handle.latch_region_loss_for_tests("区域生产者已关闭（先 latch）");
+            // 模拟实际生产者调用点（端点失效路径仍走既有内部写入函数）。
+            handle.shared.set_stop_notice(StopNotice {
+                code: "E_TARGET_LOST".to_string(),
+                endpoint: Some(
+                    "{0.0.0.00000000}.{5f6c1e8d-2a41-4b7c-9d3e-001122334455}".to_string(),
+                ),
+                detail: "端点已移除（生产者路径）".to_string(),
+            });
+            let first = handle.stop_notice().expect("生产者写原因后应有首因");
+            assert_eq!(
+                first.code, "E_TARGET_LOST",
+                "REQ-7：生产者路径同样经单一仲裁器（已 latch 目标丢失优先）"
+            );
+            assert_eq!(
+                first.endpoint.as_deref(),
+                Some("DELL U2720Q"),
+                "endpoint 必须是显示器标签（latch 提升），不得是端点生产者传入的 endpoint"
+            );
+            assert!(
+                first.detail.contains("区域生产者已关闭"),
+                "detail 保留 latch 原因（得到 {}）",
+                first.detail
+            );
+        }
+
+        /// REQ-7/§3.3 入口提升回归（复核发现②）：普通 `request_stop` 在**入口**即
+        /// 提升已 latch 的目标丢失（§3.3「普通 stop…也做提升」），不得只置标志位、
+        /// 把提升全部推迟到读取。直接检查仲裁槽位（不经 `handle.stop_notice()` 读取
+        /// 路径），使惰性读取实现无法掩盖缺口。
+        #[test]
+        fn unit_plain_stop_promotes_latched_loss_at_entry() {
+            let (shared, handle) = region_shared("plainstop-entry", "LG 27GL850");
+            handle.latch_region_loss_for_tests("显示器几何变化（停止前已 latch）");
+            assert!(
+                shared.stop_notice.lock().expect("notice 仲裁锁").is_none(),
+                "前置：未写任何原因时仲裁槽位为空"
+            );
+            handle.request_stop(); // 普通停止（§3.3：入口也做提升）
+            let stored = shared
+                .stop_notice
+                .lock()
+                .expect("notice 仲裁锁")
+                .clone()
+                .expect("REQ-7：普通停止必须在入口提升已 latch 首因（不得只置标志位、留空槽位）");
+            assert_eq!(stored.code, "E_TARGET_LOST");
+            assert_eq!(stored.endpoint.as_deref(), Some("LG 27GL850"));
+            assert!(stored.detail.contains("显示器几何变化"));
+            assert!(
+                shared.stop.load(Ordering::Acquire),
+                "普通停止仍须同时请求停止"
+            );
+        }
+
+        /// REQ-6/§3.3 未决收尾回归（复核发现③，§5 命名）：join 后重读仍
+        /// `WaitTimeout`（收尾未解析）不得当清理成功——abort 必须以 `Err` 上报
+        /// 未决，不得返回 `Ok`。夹具：无 worker（join 无操作）、预置
+        /// `Err(WaitTimeout)` 结果（已发布 → `wait_finalized` 零等待返回，不触发
+        /// 120s 等待；确定性，无时钟/进程）。
+        #[test]
+        fn unit_abort_routes_unresolved_outcome_not_success() {
+            let root = lifecycle_root("abort-unresolved");
+            let shared = Shared::for_lifecycle_tests("unresolved", &root, None);
+            shared.set_result(Err(RouteError::WaitTimeout));
+            let res = abort_started_routes(vec![RouteHandle { shared }]);
+            assert!(
+                res.is_err(),
+                "REQ-6/§3.3：未决收尾（join 后仍 WaitTimeout）不得报告回滚成功（得到 {res:?}）"
+            );
         }
     }
 }

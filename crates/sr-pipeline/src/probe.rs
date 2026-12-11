@@ -10,7 +10,6 @@
 //! - [`probe_capabilities_injected`]：`Some(_)` 的层**整体以注入结果代替真实探测**
 //!   （`None` = 真实探测）；用于矩阵化降级断言与 UI 预演。
 
-use std::process::Command;
 use std::time::Duration;
 
 use sr_audio::wasapi::{
@@ -103,7 +102,9 @@ const MIN_SUPPORTED_BUILD: u32 = 19041;
 
 /// 真实 OS build（`cmd /c ver` → `Microsoft Windows [Version 10.0.<build>.<ubr>]`）。
 fn probe_os_build() -> String {
-    let out = Command::new("cmd").args(["/c", "ver"]).output();
+    let out = sr_core::process::background_command("cmd")
+        .args(["/c", "ver"])
+        .output();
     let text = match out {
         Ok(o) => String::from_utf8_lossy(&o.stdout).to_string(),
         Err(_) => String::new(),
@@ -194,13 +195,25 @@ fn probe_mic() -> LayerReport {
 
 /// WGC 授权类（Monitor 0 最小会话试激活后立即停止）。
 fn probe_wgc() -> LayerReport {
-    use sr_capture::wgc::{self, LatestFrame, StreamStartError};
-    match wgc::start_monitor_stream(0, 320, 180, 15, false, LatestFrame::new()) {
+    use sr_capture::aspect::ResolutionCap;
+    use sr_capture::wgc::{self, CaptureStopCause, LatestFrame, StreamOptions, StreamStartError};
+    match wgc::start_monitor_stream(
+        0,
+        StreamOptions {
+            cap: ResolutionCap::Max1280,
+            fps: 15,
+            cursor: false,
+            expected_source: None,
+            latest: LatestFrame::new(),
+            stop_cause: CaptureStopCause::new(),
+            region: None,
+        },
+    ) {
         Ok(control) => {
             let _ = control.stop();
             LayerReport {
                 status: LayerStatus::Ok,
-                detail: "WGC 试激活成功（Monitor 0，320x180@15，即时停止）".into(),
+                detail: "WGC 试激活成功（Monitor 0，即时停止）".into(),
             }
         }
         Err(StreamStartError::ConsentDenied) => LayerReport {
@@ -211,10 +224,18 @@ fn probe_wgc() -> LayerReport {
             status: LayerStatus::Unavailable,
             detail: format!("显示器 0 不可用：{detail}"),
         },
-        Err(StreamStartError::Failed { detail }) => LayerReport {
+        Err(
+            StreamStartError::Failed { detail } | StreamStartError::AspectUnsupported { detail },
+        ) => LayerReport {
             status: LayerStatus::Failed,
             detail,
         },
+        Err(StreamStartError::SourceSizeMismatch { .. } | StreamStartError::FirstFrameTimeout) => {
+            LayerReport {
+                status: LayerStatus::Failed,
+                detail: "WGC 试激活失败（首帧超时或尺寸变化）".into(),
+            }
+        }
     }
 }
 

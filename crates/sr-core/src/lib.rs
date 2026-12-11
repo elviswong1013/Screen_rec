@@ -19,6 +19,9 @@ pub mod redact;
 /// 运行时工具定位（M11-C P1-5：ffmpeg/ffprobe 安装后解析，不依赖开发机源码目录）。
 pub mod tools;
 
+/// 后台子进程构造（Windows CREATE_NO_WINDOW：生产拉起子进程不弹控制台窗口）。
+pub mod process;
+
 /// 状态枚举与路由/会话状态机（route_state 事件载荷）。
 pub mod state {
     // TODO(M1+): 启动协议状态（采集就绪/管道建立/编码器就绪/输出开始，§3.1）与

@@ -13,14 +13,25 @@
     <style>
       html, body { background: transparent; }
       .region-overlay { z-index: auto; }
+      .region-hint {
+        display: inline-flex; align-items: center; gap: 10px; pointer-events: auto;
+      }
       .region-hint.err {
         background: var(--err-soft); border-color: var(--err); color: var(--err);
       }
+      .region-cancel-btn {
+        padding: 3px 10px; border-radius: 6px; border: 1px solid currentColor;
+        background: rgba(0, 0, 0, 0.35); color: inherit; cursor: pointer; font-size: 12px;
+      }
+      .region-cancel-btn:hover { background: rgba(255, 255, 255, 0.16); }
     </style>
   </head>
   <body>
     <div class="region-overlay" id="overlay">
-      <div class="region-hint" id="hint">按住左键拖出截图区域 · 松开或 Enter 确认 · Esc 取消</div>
+      <div class="region-hint" id="hint">
+        <span id="hint-text">按住左键拖出截图区域 · 松开或 Enter 确认 · Esc 取消</span>
+        <button type="button" id="btn-cancel" class="region-cancel-btn">取消</button>
+      </div>
     </div>
     <script src="./region-geometry.js"></script>
     <script src="./region.js"></script>

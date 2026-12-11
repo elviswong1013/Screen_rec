@@ -63,7 +63,7 @@ use sr_audio::wasapi::{
 use sr_audio::wav::repair_wav;
 use sr_pipeline::route::{
     start_audio_only, start_audio_route, AudioOnlyConfig, AudioOnlyHandle, AudioRouteConfig,
-    RouteError, RouteHandle, RouteTarget, VideoCfg,
+    RouteError, RouteHandle, RouteTarget, VideoCfg, VideoQuality,
 };
 
 /// L2 音频用例串行门：同一测试二进制内 4 个用例各自起 ffplay/采集客户端/路由，
@@ -1121,8 +1121,9 @@ fn it_audio_multitrack_ffprobe_fft_all_tracks() {
             hwnd: probe.hwnd_u64,
         },
         video: VideoCfg {
-            canvas_w: 640,
-            canvas_h: 360,
+            quality: VideoQuality::Hd,
+            resolution_cap: sr_pipeline::route::ResolutionCap::Original,
+            expected_source: None,
             fps: 30,
             cursor: true,
         },

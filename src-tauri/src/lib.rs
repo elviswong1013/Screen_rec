@@ -18,8 +18,10 @@ pub mod legal;
 pub mod region;
 pub mod settings;
 
+mod region_border;
+
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use tauri::{
@@ -176,7 +178,7 @@ fn spawn_tray_status_poll(
             let mut last: Option<TrayStatus> = None;
             loop {
                 // 只拷贝计数；`State` 借用在本语句结束即释放，不跨 UI 调用/睡眠持有。
-                let counts = match app.try_state::<commands::CommandsState>() {
+                let counts = match app.try_state::<Arc<commands::CommandsState>>() {
                     Some(state) => state.route_counts(),
                     None => return, // 应用退出/状态销毁：轮询结束。
                 };
@@ -329,11 +331,11 @@ pub fn run() {
             let initial = settings::load_or_default(&config_dir);
             app.manage(SettingsState(Mutex::new(initial)));
             // §3.3 命令层运行时状态（ChannelHub 快照 + 活动路由表 + 恢复扫描缓存）。
-            app.manage(commands::CommandsState::new());
+            app.manage(Arc::new(commands::CommandsState::new()));
             // M18/REQ-21：区域覆盖层上下文/代次（record 确认一次性交付）。
             app.manage(region::RegionOverlayState::default());
 
-            // 托盘：占位图标（icons/icon.ico）+ 菜单（显示/开始/停止/退出）。
+            // 托盘：应用图标（icons/icon.ico）+ 菜单（显示/开始/停止/退出）。
             // P2：开始/停止复用命令层语义（最近一次成功配置 = 托盘「开始」的目标；
             // 尚无配置时以原生提示明确要求先在主窗口选择目标）。
             let show = MenuItem::with_id(app, "show", "显示", true, None::<&str>)?;
@@ -384,7 +386,7 @@ pub fn run() {
                 api.prevent_close();
                 let app = window.app_handle();
                 let counts = app
-                    .try_state::<commands::CommandsState>()
+                    .try_state::<Arc<commands::CommandsState>>()
                     .map(|state| state.route_counts())
                     .unwrap_or_default();
                 let active = counts.recording + counts.stopping > 0;
@@ -415,6 +417,7 @@ pub fn run() {
             legal::read_legal_doc,
             // §3.3 枚举与能力探测
             commands::probe_capabilities,
+            commands::plan_video_sizes,
             commands::list_targets,
             commands::list_audio_sources,
             commands::list_audio_devices,
@@ -446,8 +449,18 @@ pub fn run() {
             // REQ-31 Channel 订阅（返回当前状态快照）
             commands::subscribe,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|app, event| {
+            if matches!(
+                event,
+                tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit
+            ) {
+                if let Some(state) = app.try_state::<Arc<commands::CommandsState>>() {
+                    state.shutdown_border_service();
+                }
+            }
+        });
 }
 
 #[cfg(test)]

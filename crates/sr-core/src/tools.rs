@@ -206,7 +206,10 @@ pub fn self_check() -> i32 {
                     t.path.display(),
                     t.source.label()
                 );
-                match std::process::Command::new(&t.path).arg("-version").output() {
+                match crate::process::background_command(&t.path)
+                    .arg("-version")
+                    .output()
+                {
                     Ok(out) if out.status.success() => {
                         let first = String::from_utf8_lossy(&out.stdout)
                             .lines()

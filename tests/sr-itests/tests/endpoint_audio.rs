@@ -28,7 +28,7 @@ use common::*;
 use sr_audio::wasapi::AudioSourceSpec;
 use sr_pipeline::route::{
     start_routes_with_options_and_rate, MultiRouteConfig, RouteError, RouteHandle, RouteTarget,
-    VideoCfg,
+    VideoCfg, VideoQuality,
 };
 
 static GATE: Mutex<()> = Mutex::new(());
@@ -324,8 +324,9 @@ fn start_route(sources: Vec<AudioSourceSpec>, rate: u32, keep: bool, out: &Path)
     let cfg = MultiRouteConfig {
         target: RouteTarget::Monitor { index: 0 },
         video: VideoCfg {
-            canvas_w: 640,
-            canvas_h: 360,
+            quality: VideoQuality::Hd,
+            resolution_cap: sr_pipeline::route::ResolutionCap::Original,
+            expected_source: None,
             fps: 30,
             cursor: false,
         },
@@ -441,8 +442,9 @@ fn it_route_endpoint_invalid_at_start() {
     let cfg = MultiRouteConfig {
         target: RouteTarget::Monitor { index: 0 },
         video: VideoCfg {
-            canvas_w: 640,
-            canvas_h: 360,
+            quality: VideoQuality::Hd,
+            resolution_cap: sr_pipeline::route::ResolutionCap::Original,
+            expected_source: None,
             fps: 30,
             cursor: false,
         },
@@ -477,8 +479,9 @@ fn it_route_endpoint_invalid_at_start() {
             let cfg = MultiRouteConfig {
                 target: RouteTarget::Monitor { index: 0 },
                 video: VideoCfg {
-                    canvas_w: 640,
-                    canvas_h: 360,
+                    quality: VideoQuality::Hd,
+                    resolution_cap: sr_pipeline::route::ResolutionCap::Original,
+                    expected_source: None,
                     fps: 30,
                     cursor: false,
                 },
@@ -521,8 +524,9 @@ fn it_route_endpoint_runtime_lost_keeps_others() {
         let cfg = MultiRouteConfig {
             target: RouteTarget::Window { hwnd: win.hwnd_u64 },
             video: VideoCfg {
-                canvas_w: 320,
-                canvas_h: 180,
+                quality: VideoQuality::Hd,
+                resolution_cap: sr_pipeline::route::ResolutionCap::Original,
+                expected_source: None,
                 fps: 30,
                 cursor: false,
             },

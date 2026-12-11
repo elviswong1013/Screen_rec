@@ -50,7 +50,9 @@ use sr_pipeline::recovery::{
     save_manifest_atomic, scan_sessions, ManifestRoute, ManifestSegment, RecoverableSession,
     RecoveryError, RecoveryOutcome, RouteIdentity, SessionManifest,
 };
-use sr_pipeline::route::{start_route, RouteConfig, RouteError, RouteTarget, VideoCfg};
+use sr_pipeline::route::{
+    start_route, RouteConfig, RouteError, RouteTarget, VideoCfg, VideoQuality,
+};
 
 /// L2 串行门（M4–M7 先例）：两用例各自起真实路由/强杀子进程，串行执行。
 static GATE: Mutex<()> = Mutex::new(());
@@ -511,8 +513,9 @@ fn child_record_main(output_dir: &Path, marker: &Path) -> ! {
     let cfg = RouteConfig {
         target: RouteTarget::Monitor { index: 0 },
         video: VideoCfg {
-            canvas_w: 640,
-            canvas_h: 360,
+            quality: VideoQuality::Hd,
+            resolution_cap: sr_pipeline::route::ResolutionCap::Original,
+            expected_source: None,
             fps: 30,
             cursor: false,
         },
@@ -1174,8 +1177,9 @@ fn it_fault_injection_disk_full() {
     let handle = start_route_ok(RouteConfig {
         target: RouteTarget::Monitor { index: 0 },
         video: VideoCfg {
-            canvas_w: 640,
-            canvas_h: 360,
+            quality: VideoQuality::Hd,
+            resolution_cap: sr_pipeline::route::ResolutionCap::Original,
+            expected_source: None,
             fps: 30,
             cursor: false,
         },

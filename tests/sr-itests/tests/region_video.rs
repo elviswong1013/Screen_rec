@@ -44,7 +44,7 @@ use sr_pipeline::recovery;
 use sr_pipeline::route::{
     set_region_latch_hook_for_tests, set_region_size_probe_override_for_tests,
     start_routes_with_options_rate_and_container, MultiRouteConfig, RegionRect, RouteError,
-    RouteHandle, RouteTarget, VideoCfg,
+    RouteHandle, RouteTarget, VideoCfg, VideoQuality,
 };
 
 static GATE: Mutex<()> = Mutex::new(());
@@ -577,8 +577,9 @@ fn region_cfg(
         },
         // canvas 故意给 1920x1080：区域路必须忽略它，以选区尺寸编码。
         video: VideoCfg {
-            canvas_w: 1920,
-            canvas_h: 1080,
+            quality: VideoQuality::Hd,
+            resolution_cap: sr_pipeline::route::ResolutionCap::Original,
+            expected_source: None,
             fps: 30,
             cursor: false,
         },
@@ -954,8 +955,9 @@ fn it_region_display_lost_keeps_others() {
         MultiRouteConfig {
             target: RouteTarget::Window { hwnd: window_hwnd },
             video: VideoCfg {
-                canvas_w: 640,
-                canvas_h: 360,
+                quality: VideoQuality::Hd,
+                resolution_cap: sr_pipeline::route::ResolutionCap::Original,
+                expected_source: None,
                 fps: 30,
                 cursor: false,
             },
@@ -1150,8 +1152,9 @@ fn it_region_concurrent_window() {
         MultiRouteConfig {
             target: RouteTarget::Window { hwnd: win.hwnd_u64 },
             video: VideoCfg {
-                canvas_w: 640,
-                canvas_h: 360,
+                quality: VideoQuality::Hd,
+                resolution_cap: sr_pipeline::route::ResolutionCap::Original,
+                expected_source: None,
                 fps: 30,
                 cursor: false,
             },
@@ -1412,3 +1415,184 @@ fn it_region_video_audio_modes() {
     drop(app);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+// ─────────────────────── 007/REQ-3：光标开/关真实像素对照（TDD-B2-Windows 追加） ───────────────────────
+
+/// 光标位置守卫：离开/失败路径都恢复原指针位置（只动指针位置，不改全局指针方案）。
+struct CursorRestore(windows::Win32::Foundation::POINT);
+
+impl Drop for CursorRestore {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = windows::Win32::UI::WindowsAndMessaging::SetCursorPos(self.0.x, self.0.y);
+        }
+    }
+}
+
+/// 桌面真实指针当前是否显示（未隐藏）。
+fn cursor_showing() -> bool {
+    unsafe {
+        let mut ci = windows::Win32::UI::WindowsAndMessaging::CURSORINFO::default();
+        ci.cbSize = std::mem::size_of::<windows::Win32::UI::WindowsAndMessaging::CURSORINFO>()
+            as u32;
+        if windows::Win32::UI::WindowsAndMessaging::GetCursorInfo(&mut ci).is_err() {
+            return false;
+        }
+        (ci.flags.0
+            & windows::Win32::UI::WindowsAndMessaging::CURSOR_SHOWING.0)
+            != 0
+    }
+}
+
+/// 解码一帧并统计指针盒内偏离纯红的像素数（指针形状像素 → 偏离；纯红底 → 不偏离）。
+/// `cx/cy`：帧内坐标（= 选区物理坐标 - 选区原点）。不是"两段视频非黑"式弱判据。
+fn cursor_box_deviation(path: &Path, at: f64, cx: i32, cy: i32) -> usize {
+    let (w, h, rgb) = decode_video_rgb24(path, at);
+    let half = 12i32;
+    let mut deviating = 0usize;
+    for dy in -half..=half {
+        for dx in -half..=half {
+            let x = cx + dx;
+            let y = cy + dy;
+            if x < 0 || y < 0 || x >= w as i32 || y >= h as i32 {
+                continue;
+            }
+            let i = (y as usize * w as usize + x as usize) * 3;
+            let (r, g, b) = (rgb[i], rgb[i + 1], rgb[i + 2]);
+            // 图案纯红 (255,0,0)：指针形状（白/黑/阴影）任一通道显著偏离
+            if !(r >= 190 && g <= 60 && b <= 60) {
+                deviating += 1;
+            }
+        }
+    }
+    deviating
+}
+
+/// 007/REQ-3（§5 点名）：区域路 cursor 开/关成品像素对照。
+/// 受控纯红图案 + 已知真实指针位置（选区中央，全程不动出选区）：
+/// - cursor=on：指针盒内必须出现指针形状像素（偏离 ≥8）；
+/// - cursor=off：指针盒内必须无指针像素（偏离 ≤2，容忍压缩噪声）；
+/// - 桌面真实指针全程未被隐藏（CURSOR_SHOWING）。
+/// **验证性用例**：既有 cursor 通路已工作，本用例后续执行时可能直接通过——
+/// 不作为新行为的 Red 声明；像素证据归父会话运行时所有。
+#[test]
+#[ignore = "L2：交互式会话 + 真实指针/光标像素；需父会话安排安全时段（移动指针至选区中央并保持）"]
+fn it_region_cursor_pixels_on_off() {
+    enable_per_monitor_dpi();
+    let _g = GATE.lock().unwrap_or_else(|e| e.into_inner());
+    require_interactive_session();
+    let _os = record_os_build();
+    let m = monitor0();
+    let root = fresh_dir("cursor007");
+    let out = root.join("out");
+    std::fs::create_dir_all(&out).expect("out");
+
+    // 纯红整窗（region_rel 覆盖全窗 → 选区内外同为纯红，指针判据不受选区边界影响）
+    let win_x = m.x + 100;
+    let win_y = m.y + 100;
+    let rect = RegionRect {
+        x: win_x,
+        y: win_y,
+        w: 900,
+        h: 600,
+    };
+    let _win = spawn_pattern_window(win_x, win_y, 900, 600, (0, 0, 900, 600));
+    // 指针停驻点：选区中央（真实指针位置已知）
+    let (px, py) = (win_x + 450, win_y + 300);
+
+    let mut saved = windows::Win32::Foundation::POINT::default();
+    unsafe {
+        assert!(
+            windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut saved).is_ok(),
+            "GetCursorPos 失败"
+        );
+    }
+    let _restore = CursorRestore(saved);
+    assert!(cursor_showing(), "前置：桌面真实指针应处于显示状态");
+
+    let cursor_cfg = |cursor_on: bool| -> MultiRouteConfig {
+        MultiRouteConfig {
+            target: RouteTarget::Region {
+                display_device: display_key(&m),
+                rect,
+            },
+            video: VideoCfg {
+                quality: VideoQuality::Hd,
+                resolution_cap: sr_pipeline::route::ResolutionCap::Original,
+                expected_source: None,
+                fps: 30,
+                cursor: cursor_on,
+            },
+            // 管线拒绝零音源区域路（既有 TargetInvalid 语义）：带 System 音轨，不放松生产行为
+            audio: vec![AudioSourceSpec::System],
+            output_dir: out.clone(),
+        }
+    };
+
+    // ── cursor=on ──
+    let on = start_or_blocked(cursor_cfg(true), 48_000, false, OutputContainer::Mkv);
+    std::thread::sleep(Duration::from_millis(1500));
+    unsafe {
+        windows::Win32::UI::WindowsAndMessaging::SetCursorPos(px, py)
+            .expect("SetCursorPos 失败（指针入位）");
+    }
+    assert!(cursor_showing(), "录制中桌面指针不得被隐藏（on 段）");
+    std::thread::sleep(Duration::from_millis(2500));
+    let mut now = windows::Win32::Foundation::POINT::default();
+    unsafe {
+        assert!(windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut now).is_ok());
+    }
+    assert!(
+        now.x >= win_x && now.x < win_x + 900 && now.y >= win_y && now.y < win_y + 600,
+        "指针应保持在选区内（得到 ({},{})；若被外部移动请重排安全时段）",
+        now.x,
+        now.y
+    );
+    let fin_on = stop_ok(on, "cursor-on");
+    assert!(fin_on.stop_notice.is_none(), "on 段应正常收尾（{:?}）", fin_on.stop_notice);
+    let (_, w_on, h_on) = probe_video_stream(&fin_on.final_path);
+    assert_eq!((w_on, h_on), (900, 600), "on 段尺寸");
+    let dur_on = probe_duration(&fin_on.final_path);
+    assert!(dur_on >= 3.5, "on 段时长应 ≥3.5s（{dur_on:.2}）");
+
+    // ── cursor=off ──
+    let off = start_or_blocked(cursor_cfg(false), 48_000, false, OutputContainer::Mkv);
+    std::thread::sleep(Duration::from_millis(1500));
+    unsafe {
+        windows::Win32::UI::WindowsAndMessaging::SetCursorPos(px, py)
+            .expect("SetCursorPos 失败（指针入位）");
+    }
+    assert!(cursor_showing(), "录制中桌面指针不得被隐藏（off 段）");
+    std::thread::sleep(Duration::from_millis(2500));
+    let fin_off = stop_ok(off, "cursor-off");
+    assert!(fin_off.stop_notice.is_none(), "off 段应正常收尾（{:?}）", fin_off.stop_notice);
+    let (_, w_off, h_off) = probe_video_stream(&fin_off.final_path);
+    assert_eq!((w_off, h_off), (900, 600), "off 段尺寸");
+    let dur_off = probe_duration(&fin_off.final_path);
+    assert!(dur_off >= 3.5, "off 段时长应 ≥3.5s（{dur_off:.2}）");
+    assert!(cursor_showing(), "两段录制后桌面指针仍应显示（未隐藏）");
+
+    // ── 像素对照（REQ-3：每段多帧）：指针形状出现/消失（非"两段非黑"弱判据）。
+    // 两帧均取指针入位（1.5s）之后的稳定期；同一断言施加于每帧。 ──
+    let on_times = [2.6f64, (dur_on - 0.8).max(3.2)];
+    for at in on_times {
+        let dev_on = cursor_box_deviation(&fin_on.final_path, at, 450, 300);
+        println!("[cursor-007] on 段 @{at:.1}s 指针盒偏离像素 = {dev_on}");
+        assert!(
+            dev_on >= 8,
+            "REQ-3：cursor=on 成品应在指针位置出现指针形状像素（@{at:.1}s 偏离 {dev_on} < 8）"
+        );
+    }
+    let off_times = [2.6f64, (dur_off - 0.8).max(3.2)];
+    for at in off_times {
+        let dev_off = cursor_box_deviation(&fin_off.final_path, at, 450, 300);
+        println!("[cursor-007] off 段 @{at:.1}s 指针盒偏离像素 = {dev_off}");
+        assert!(
+            dev_off <= 2,
+            "REQ-3：cursor=off 成品不得录入围内指针像素（@{at:.1}s 偏离 {dev_off} > 2）"
+        );
+    }
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+

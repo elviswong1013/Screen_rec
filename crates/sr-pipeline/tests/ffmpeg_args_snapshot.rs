@@ -7,7 +7,8 @@
 //! ```
 //!
 //! 接口契约（测试即契约，详见 docs/milestones/m3-red-report.md）：
-//! - `sr_pipeline::sidecar::VideoPipeSpec { width, height, fps, pipe_path: String }`
+//! - `sr_pipeline::sidecar::VideoPipeSpec { width, height, fps, quality, pipe_path: String }`
+//!   （007/REQ-1：`quality: sr_pipeline::route::VideoQuality`，默认 Hd = 旧 12M 行为）
 //! - `sr_pipeline::sidecar::AudioPipeSpec { pipe_path: String, sample_rate: u32 }`
 //!   （f32le/输出率/立体声；M15/REQ-3 `-ar` 参数化）
 //! - `sr_pipeline::sidecar::build_encode_args(video, audio, video_encoder, segment_secs,
@@ -27,6 +28,7 @@
 
 use std::path::PathBuf;
 
+use sr_pipeline::route::VideoQuality;
 use sr_pipeline::sidecar::{build_encode_args, AudioPipeSpec, VideoPipeSpec};
 
 /// args 中是否存在按序相邻的连续子序列 seq。
@@ -56,6 +58,7 @@ fn unit_ffmpeg_args_snapshot() {
             width: 1920,
             height: 1080,
             fps: 30,
+            quality: VideoQuality::Hd,
             pipe_path: pipe_v.clone(),
         },
         &[AudioPipeSpec {
@@ -155,6 +158,7 @@ fn unit_ffmpeg_args_snapshot() {
             width: 1280,
             height: 720,
             fps: 25,
+            quality: VideoQuality::Hd,
             pipe_path: pipe_v2.clone(),
         },
         &[],
@@ -218,6 +222,7 @@ fn unit_ffmpeg_args_audio_rate_parameterized() {
                 width: 640,
                 height: 360,
                 fps: 30,
+                quality: VideoQuality::Hd,
                 pipe_path: r"\\.\pipe\screenrec_rate_v".to_string(),
             },
             &[AudioPipeSpec {
@@ -243,5 +248,158 @@ fn unit_ffmpeg_args_audio_rate_parameterized() {
             args.windows(seq.len()).any(|w| w == seq),
             "REQ-3：-ar 应参数化为 {rate}（argv: {args:?}）"
         );
+    }
+}
+
+/// 007/REQ-1：区域画质三档位（standard=6M / hd=12M / high=20M，默认 hd）。
+///
+/// 契约（specs/007-region-recording-controls.md §2 REQ-1 / §3.1）：
+/// - 档位只改变唯一的 `-b:v` 值；尺寸/fps/音轨/GOP 等其余 argv 完全不变；
+/// - 旧 Hd argv 不变（12M 维持现状，由既有 `unit_ffmpeg_args_snapshot` 一起钉住）；
+/// - 不引入编码器特定 CRF/CQ，也不加缩放/滤镜参数（不把档位当分辨率）。
+#[test]
+fn unit_region_quality_bitrate_matrix() {
+    // 默认档位 = hd（缺省旧请求等效 hd，REQ-8）。
+    assert_eq!(
+        VideoQuality::default(),
+        VideoQuality::Hd,
+        "REQ-1：VideoQuality 默认档位必须是 Hd（12M，维持现状）"
+    );
+
+    let ladder = [
+        (VideoQuality::Standard, "6M"),
+        (VideoQuality::Hd, "12M"),
+        (VideoQuality::High, "20M"),
+    ];
+    let encoders = ["h264_nvenc", "h264_qsv", "h264_amf", "h264_mf"];
+    let pipe_v = r"\\.\pipe\screenrec_rq_v".to_string();
+    let pipe_a = r"\\.\pipe\screenrec_rq_a0".to_string();
+    let list = tmp("region_quality_matrix.ffconcat");
+    let pattern = tmp("region_quality_%05d.mkv");
+
+    let build = |quality, fps: u32, encoder: &str| {
+        build_encode_args(
+            &VideoPipeSpec {
+                width: 1280,
+                height: 720,
+                fps,
+                quality,
+                pipe_path: pipe_v.clone(),
+            },
+            &[AudioPipeSpec {
+                pipe_path: pipe_a.clone(),
+                sample_rate: 48_000,
+            }],
+            encoder,
+            5,
+            &list,
+            &pattern,
+        )
+    };
+
+    for (quality, bitrate) in ladder {
+        for encoder in encoders {
+            for fps in [30u32, 60] {
+                let args = build(quality, fps, encoder);
+
+                // 唯一 `-b:v`，值为档位码率（由枚举生成，不落第二个来源）。
+                let bv_positions: Vec<usize> = args
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, a)| a.as_str() == "-b:v")
+                    .map(|(i, _)| i)
+                    .collect();
+                assert_eq!(
+                    bv_positions.len(),
+                    1,
+                    "REQ-1：-b:v 必须恰好出现一次（{quality:?}/{encoder}@{fps}）"
+                );
+                let bv = bv_positions[0];
+                assert_eq!(
+                    args[bv + 1],
+                    bitrate,
+                    "REQ-1：{quality:?} ⇒ -b:v {bitrate}（{encoder}@{fps}）"
+                );
+
+                // 尺寸/fps/GOP/音轨不随档位变化（REQ-2：画质与几何/帧率独立）。
+                assert!(
+                    has_seq(&args, &["-s", "1280x720", "-framerate", &fps.to_string()]),
+                    "输入尺寸/帧率不应随档位变化（{quality:?}/{encoder}@{fps}）"
+                );
+                assert!(
+                    has_seq(&args, &["-g", &(2 * fps).to_string()]),
+                    "GOP = 2×fps 不应随档位变化（{quality:?}/{encoder}@{fps}）"
+                );
+                assert!(
+                    has_seq(
+                        &args,
+                        &["-f", "f32le", "-ar", "48000", "-ac", "2", "-i", &pipe_a]
+                    ),
+                    "音频输入参数不应随档位变化（{quality:?}/{encoder}@{fps}）"
+                );
+                assert!(
+                    has_seq(&args, &["-c:a", "aac", "-b:a", "192k"]),
+                    "音频编码参数不应随档位变化（{quality:?}/{encoder}@{fps}）"
+                );
+
+                // 编码器选项与旧 Hd 形状一致（-c:v → -b:v → -g 相邻序列；Hd=12M 不变）。
+                assert!(
+                    has_seq(
+                        &args,
+                        &[
+                            "-c:v",
+                            encoder,
+                            "-b:v",
+                            bitrate,
+                            "-g",
+                            &(2 * fps).to_string()
+                        ]
+                    ),
+                    "编码器选项序列应为 -c:v {encoder} -b:v {bitrate} -g {}（{}@{fps}）",
+                    2 * fps,
+                    format!("{quality:?}"),
+                );
+
+                // 不引入 CRF/CQ/缩放/滤镜（REQ-1：只调整 -b:v）。
+                for banned in [
+                    "-crf",
+                    "-cq",
+                    "-global_quality",
+                    "-qp",
+                    "-vf",
+                    "-filter:v",
+                    "-scale",
+                ] {
+                    assert!(
+                        !args.contains(&banned.to_string()),
+                        "REQ-1：档位不得引入 {banned}（{quality:?}/{encoder}@{fps}）"
+                    );
+                }
+            }
+        }
+    }
+
+    // 档位之间仅 `-b:v` 的值一处不同（其余 argv 逐项相等）。
+    for encoder in encoders {
+        for fps in [30u32, 60] {
+            let standard = build(VideoQuality::Standard, fps, encoder);
+            let hd = build(VideoQuality::Hd, fps, encoder);
+            let high = build(VideoQuality::High, fps, encoder);
+            let bv = standard
+                .iter()
+                .position(|a| a == "-b:v")
+                .expect("矩阵用例必含 -b:v");
+            for (other, name) in [(hd, "hd"), (high, "high")] {
+                assert_eq!(standard.len(), other.len(), "argv 长度不应随档位变化");
+                let diff: Vec<usize> = (0..standard.len())
+                    .filter(|&i| standard[i] != other[i])
+                    .collect();
+                assert_eq!(
+                    diff,
+                    vec![bv + 1],
+                    "REQ-1：{name} 与 standard 只允许 -b:v 的值不同（{encoder}@{fps}）"
+                );
+            }
+        }
     }
 }

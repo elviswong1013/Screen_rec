@@ -33,9 +33,9 @@ use sr_pipeline::recovery::{
     save_manifest_atomic, scan_sessions, ManifestRoute, RouteIdentity, SessionManifest,
 };
 use sr_pipeline::route::{
-    rollback_cancel_count_for_tests, set_remux_delay_for_tests, set_route_started_hook_for_tests,
-    start_routes_with_options_rate_and_container, MultiRouteConfig, RouteError, RouteHandle,
-    RouteTarget, VideoCfg,
+    abort_started_routes, rollback_cancel_count_for_tests, set_remux_delay_for_tests,
+    set_route_started_hook_for_tests, start_routes_with_options_rate_and_container,
+    MultiRouteConfig, RouteError, RouteHandle, RouteTarget, VideoCfg, VideoQuality,
 };
 
 static GATE: Mutex<()> = Mutex::new(());
@@ -386,8 +386,9 @@ fn cfg(out: &Path, sources: Vec<AudioSourceSpec>) -> MultiRouteConfig {
     MultiRouteConfig {
         target: RouteTarget::Monitor { index: 0 },
         video: VideoCfg {
-            canvas_w: 640,
-            canvas_h: 360,
+            quality: VideoQuality::Hd,
+            resolution_cap: sr_pipeline::route::ResolutionCap::Original,
+            expected_source: None,
             fps: 30,
             cursor: false,
         },
@@ -827,8 +828,9 @@ fn it_batch_rollback_no_late_commit() {
     let bad = MultiRouteConfig {
         target: RouteTarget::Window { hwnd: 0 },
         video: VideoCfg {
-            canvas_w: 320,
-            canvas_h: 180,
+            quality: VideoQuality::Hd,
+            resolution_cap: sr_pipeline::route::ResolutionCap::Original,
+            expected_source: None,
             fps: 30,
             cursor: false,
         },
@@ -1031,8 +1033,9 @@ fn it_batch_rollback_preserves_external_reserved_placeholder() {
     let bad = MultiRouteConfig {
         target: RouteTarget::Window { hwnd: 0 },
         video: VideoCfg {
-            canvas_w: 320,
-            canvas_h: 180,
+            quality: VideoQuality::Hd,
+            resolution_cap: sr_pipeline::route::ResolutionCap::Original,
+            expected_source: None,
             fps: 30,
             cursor: false,
         },
@@ -1331,5 +1334,102 @@ fn it_merge_mp4_inputs() {
     assert_mkv_family(&out_mp4_mkv);
     assert_eq!(std::fs::read(&a).expect("a"), bytes(&a), "输入不得被改写");
     assert_eq!(std::fs::read(&c).expect("c"), bytes(&c), "输入不得被改写");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+// ─────────────── 007/REQ-6（TDD-B1）：abort_started_routes 真实批次中止 ───────────────
+
+/// §3.3：对真实在录批次调用 `abort_started_routes`——先取消**全部** handle 收尾再
+/// 逐一等待；未提交路只清事务归属段、被外部占用的预留名绝不能删除；停捕获
+/// one-shot hook 在停止路径触发（恰一次）；中止后无迟到成品/临时物。
+/// L2：需交互式会话 + WGC/编码器（`--ignored` 显式执行；环境缺失走 blocked）。
+#[test]
+#[ignore = "L2：需交互式会话 + WGC/编码器；abort_started_routes：先全取消再等待/事务归属清理/外部预留名保护/停捕获 hook 触发"]
+fn it_abort_started_routes_real_rollback() {
+    let _g = GATE.lock().unwrap_or_else(|e| e.into_inner());
+    require_interactive_session();
+    let _os = record_os_build();
+
+    let root = fresh_dir("abort-routes");
+    let out = root.join("out");
+    std::fs::create_dir_all(&out).expect("out");
+
+    // 第一路预留成品名被外部文件占用（P1-1：未提交路的预留名绝不能删除）。
+    let _hook_guard = RouteStartedHookGuard;
+    let written = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let written_flag = written.clone();
+    set_route_started_hook_for_tests(Some(Arc::new(move |final_path: &Path| {
+        if written_flag
+            .compare_exchange(0, 1, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+        {
+            std::fs::write(final_path, b"foreign-occupied").expect("写外部占用文件");
+        }
+    })));
+
+    let a = start_one(cfg(&out, Vec::new()), 48_000, false, OutputContainer::Mkv);
+    let foreign_path = a.reserved_final_path();
+    let b = start_one(cfg(&out, Vec::new()), 48_000, false, OutputContainer::Mkv);
+
+    // 停捕获 one-shot hook：中止（停止路径）触发，恰一次。
+    let hook_a = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let hook_b = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let ha = hook_a.clone();
+    assert!(
+        a.on_capture_stopping(Box::new(move || {
+            ha.fetch_add(1, Ordering::Release);
+        })),
+        "§3.3：在录路注册停捕获 hook 应返回 true"
+    );
+    let hb = hook_b.clone();
+    assert!(
+        b.on_capture_stopping(Box::new(move || {
+            hb.fetch_add(1, Ordering::Release);
+        })),
+        "§3.3：在录路注册停捕获 hook 应返回 true"
+    );
+
+    std::thread::sleep(Duration::from_secs(3)); // 两路各产出路段
+    let before = rollback_cancel_count_for_tests();
+    abort_started_routes(vec![a, b]).expect("REQ-6：真实批次中止应完成清理并返回 Ok(())");
+
+    assert_eq!(
+        hook_a.load(Ordering::Acquire),
+        1,
+        "REQ-6/§3.3：停捕获 hook 恰好触发一次（路 A）"
+    );
+    assert_eq!(
+        hook_b.load(Ordering::Acquire),
+        1,
+        "REQ-6/§3.3：停捕获 hook 恰好触发一次（路 B）"
+    );
+    assert!(
+        rollback_cancel_count_for_tests() > before,
+        "REQ-6：中止必须复用既有显式取消（rollback cancel 计数增加）"
+    );
+    assert!(
+        foreign_path.exists(),
+        "REQ-6/P1-1：未提交路的预留名被外部占用 → 绝不能删除（{}）",
+        foreign_path.display()
+    );
+    let medias = media_files(&out);
+    assert_eq!(
+        medias,
+        vec![foreign_path.clone()],
+        "REQ-6：中止后输出目录只应剩外部占用文件，不得有本事务成品（得到 {:?}）",
+        medias
+    );
+    assert!(
+        tmp_files(&out).is_empty(),
+        "REQ-6：中止后不得遗留 .tmp（得到 {:?}）",
+        tmp_files(&out)
+    );
+    // 迟到提交窗口：再等 2s 仍不得出现本事务成品。
+    std::thread::sleep(Duration::from_secs(2));
+    assert_eq!(
+        media_files(&out),
+        vec![foreign_path],
+        "REQ-6：中止返回后不得出现迟到成品"
+    );
     let _ = std::fs::remove_dir_all(&root);
 }

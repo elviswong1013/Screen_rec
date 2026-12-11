@@ -98,11 +98,13 @@ const state = {
   },
   recordMode: 'screen',      // 'screen' | 'audio'
   cfg: {
-    canvas: '1920x1080', fps: 30, cursor: true,
+    resolutionCap: 'original', fps: 30, cursor: true,
+    regionQuality: 'hd', regionShowBorder: false,
     audioMode: 'isolated',
     srcSystem: true, srcMic: false, srcApps: new Set(),
     outputDir: '',
   },
+  sizePlan: { key: '', items: [], loading: false },
   audioOnly: { srcSystem: true, srcMic: false, srcApps: new Set(), outputDir: '' },
   routes: new Map(),         // routeId -> 卡片状态
   merge: { extra: [], picked: new Set(), running: false, progress: 0 },
@@ -338,6 +340,8 @@ function bindTargetRows(body) {
 // ---------------------------------------------------------------------------
 // 录制视图 — 配置面板（右栏）
 // ---------------------------------------------------------------------------
+const REGION_QUALITY_LABEL = { standard: '标准', hd: '高清', high: '高质量' };
+
 function renderConfig() {
   const panel = $('#config-panel');
   if (state.recordMode === 'audio') {
@@ -357,12 +361,15 @@ function renderConfig() {
   const cfg = state.cfg;
   const loopbackOk = c?.loopback_ok !== false;
   const micOk = c?.mic_ok === true && !!state.settings?.mic_device;
-  const canvasOpts = ['1280x720', '1920x1080', '2560x1440', '3840x2160']
-    .filter((s) => {
-      const [w, h] = s.split('x').map(Number);
-      return !c || (w <= c.canvas_limits.max_w && h <= c.canvas_limits.max_h);
-    })
-    .map((s) => `<option value="${s}" ${cfg.canvas === s ? 'selected' : ''}>${s.replace('x', ' × ')}</option>`)
+  const RESOLUTION_OPTS = [
+    ['original', '原始尺寸（随源比例）'],
+    ['3840', '长边 ≤ 3840（4K）'],
+    ['2560', '长边 ≤ 2560（2K）'],
+    ['1920', '长边 ≤ 1920（1080p）'],
+    ['1280', '长边 ≤ 1280（720p）'],
+  ];
+  const resOpts = RESOLUTION_OPTS
+    .map(([val, label]) => `<option value="${val}" ${cfg.resolutionCap === val ? 'selected' : ''}>${label}</option>`)
     .join('');
 
   const selectedMonitors = [...state.selected]
@@ -415,7 +422,7 @@ function renderConfig() {
   panel.innerHTML = `
     <div class="panel-title">录制配置</div>
     <div class="field-row">
-      <div class="field"><label>输出画布（固定，窗口变化时等比缩放）</label><select id="cfg-canvas">${canvasOpts}</select></div>
+      <div class="field"><label for="cfg-resolution">输出分辨率（随源比例，仅等比缩小）</label><select id="cfg-resolution">${resOpts}</select></div>
       <div class="field"><label>帧率</label>
         <select id="cfg-fps">
           <option value="30" ${cfg.fps === 30 ? 'selected' : ''}>30 fps</option>
@@ -423,8 +430,25 @@ function renderConfig() {
         </select>
       </div>
     </div>
-    ${hasRegionTarget ? '<div class="hint" style="margin:-4px 0 8px;">区域录制按选区物理尺寸输出（向下取偶）；画布设置不生效，不做缩放/补边。</div>' : ''}
+    ${hasRegionTarget ? `
+      <div class="hint" style="margin:-4px 0 8px;display:flex;align-items:center;justify-content:space-between;gap:8px;">
+        <span>已确认区域：${state.regionTarget.rect.w} × ${state.regionTarget.rect.h} 物理像素；按上方输出分辨率档位等比缩小（不放大、不补黑边）。</span>
+        <button type="button" id="btn-clear-region" class="btn-sm btn-ghost">清除选区</button>
+      </div>
+      <div class="field">
+        <label for="cfg-region-quality">区域画质</label>
+        <select id="cfg-region-quality">
+          <option value="standard" ${cfg.regionQuality === 'standard' ? 'selected' : ''}>标准（6 Mbps）</option>
+          <option value="hd" ${cfg.regionQuality === 'hd' ? 'selected' : ''}>高清（12 Mbps）</option>
+          <option value="high" ${cfg.regionQuality === 'high' ? 'selected' : ''}>高质量（20 Mbps）</option>
+        </select>
+        <div class="hint">只调整编码质量，不改变区域尺寸；帧率单独设置。</div>
+      </div>` : ''}
     ${checkRow('cfg-cursor', '捕获光标', cfg.cursor)}
+    ${hasRegionTarget ? '<div class="hint" style="margin:-4px 0 8px 26px;">关闭时不录入指针，不影响桌面鼠标。</div>' : ''}
+    ${hasRegionTarget ? `
+      ${checkRow('cfg-region-border', '显示录制范围边框', cfg.regionShowBorder)}
+      <div class="hint" style="margin:-4px 0 8px 26px;">沿实际选区显示；不会录入视频，不拦截鼠标，也不抢占焦点。</div>` : ''}
     <div class="field" style="margin-top:10px;">
       <label>音轨模式</label>
       <label class="check-row ${loopbackOk ? '' : 'disabled'}">
@@ -445,8 +469,14 @@ function renderConfig() {
     </div>`;
 
   // 绑定
-  $('#cfg-canvas').addEventListener('change', (e) => { cfg.canvas = e.target.value; renderStartBar(); });
+  $('#cfg-resolution').addEventListener('change', (e) => {
+    cfg.resolutionCap = e.target.value;
+    refreshSizePlan();
+    renderStartBar();
+  });
   $('#cfg-fps').addEventListener('change', (e) => { cfg.fps = Number(e.target.value); renderStartBar(); });
+  $('#cfg-region-quality')?.addEventListener('change', (e) => { cfg.regionQuality = e.target.value; renderStartBar(); });
+  $('#btn-clear-region')?.addEventListener('click', () => clearRegionSelection());
   $('#cfg-outdir').addEventListener('input', (e) => { cfg.outputDir = e.target.value; renderStartBar(); });
   $$('input[name="audio-mode"]', panel).forEach((r) => r.addEventListener('change', () => {
     cfg.audioMode = r.value;
@@ -454,6 +484,7 @@ function renderConfig() {
     renderStartBar(); // 音轨模式改变会改变 canStart/needs_notice，必须刷新开始栏
   }));
   bindCheck('#cfg-cursor', (v) => { cfg.cursor = v; renderStartBar(); });
+  bindCheck('#cfg-region-border', (v) => { cfg.regionShowBorder = v; renderStartBar(); });
   bindCheck('#cfg-src-system', (v) => { cfg.srcSystem = v; renderStartBar(); });
   bindCheck('#cfg-src-mic', (v) => {
     cfg.srcMic = v;
@@ -759,17 +790,24 @@ function buildStartPlan() {
     };
   }
 
-  const [w, h] = state.cfg.canvas.split('x');
-  const [cw, ch] = [Number(w), Number(h)];
+  const capLabel = {
+    original: '原始尺寸',
+    3840: '长边 ≤ 3840',
+    2560: '长边 ≤ 2560',
+    1920: '长边 ≤ 1920',
+    1280: '长边 ≤ 1280',
+  }[state.cfg.resolutionCap] || state.cfg.resolutionCap;
   const outDir = state.cfg.outputDir.trim() || s.output_dir || '';
   const fmt = s.output_container === 'mp4' ? 'MP4' : 'MKV';
+  const rawTargets = [];
   const routeCfgs = [...state.selected].map((key) => {
     const t = findTarget(key);
     const target = t.hwnd !== undefined ? { kind: 'window', hwnd: t.hwnd } : { kind: 'monitor', index: t.index };
+    rawTargets.push(target);
     const audio = buildAudioPlan(t);
     return {
       target,
-      video: { canvas_w: cw, canvas_h: ch, fps: state.cfg.fps, cursor: state.cfg.cursor },
+      video: { resolution_cap: state.cfg.resolutionCap, fps: state.cfg.fps, cursor: state.cfg.cursor },
       audio: { mode: audio.mode, sources: audio.sources },
       output_dir: outDir,
       _ui_label: t.hwnd !== undefined ? t.app_name : `显示器${t.index + 1} · ${t.name}`,
@@ -783,30 +821,61 @@ function buildStartPlan() {
     const rt = state.regionTarget;
     regionDisplayDevice = rt.display?.device_path || rt.display?.device_name || rt.display_device || '';
     const audio = buildRegionAudioPlan();
+    const target = {
+      kind: 'region',
+      display_device: regionDisplayDevice,
+      rect: { x: rt.rect.x, y: rt.rect.y, w: rt.rect.w, h: rt.rect.h },
+    };
+    rawTargets.push(target);
     routeCfgs.push({
-      target: {
-        kind: 'region',
-        display_device: regionDisplayDevice,
-        rect: { x: rt.rect.x, y: rt.rect.y, w: rt.rect.w, h: rt.rect.h },
-      },
-      video: { canvas_w: cw, canvas_h: ch, fps: state.cfg.fps, cursor: state.cfg.cursor },
+      target,
+      video: { resolution_cap: state.cfg.resolutionCap, fps: state.cfg.fps, cursor: state.cfg.cursor },
+      region_options: { quality: state.cfg.regionQuality, show_border: state.cfg.regionShowBorder },
       audio: { mode: audio.mode, sources: audio.sources },
       output_dir: outDir,
       _ui_label: `区域 ${rt.rect.w}×${rt.rect.h}`,
       _ui_track_labels: audio.labels,
     });
   }
+  const planKey = JSON.stringify({ cap: state.cfg.resolutionCap, targets: rawTargets });
+  const plannedItems = state.sizePlan.key === planKey ? state.sizePlan.items : [];
+  if (plannedItems.length === routeCfgs.length) {
+    routeCfgs.forEach((c, i) => {
+      if (plannedItems[i]?.source) c.video.expected_source = plannedItems[i].source;
+    });
+  }
+  const sizeBlocked = plannedItems.length === routeCfgs.length
+    && plannedItems.some((item) => item && item.status !== 'ok');
   const n = routeCfgs.length;
   const regionBlocked = !!state.regionTarget && regionSourceCount() === 0;
-  const canStart = n > 0 && !!state.caps?.encoders.some((e) => e.available) && !regionBlocked;
+  const canStart = n > 0 && !!state.caps?.encoders.some((e) => e.available) && !regionBlocked && !sizeBlocked;
+  const hasNonRegion = routeCfgs.some((route) => route.target.kind !== 'region');
+  const targetSummary = [
+    hasNonRegion ? `随源比例（${capLabel}）` : '',
+    state.regionTarget
+      ? `区域 ${state.regionTarget.rect.w}×${state.regionTarget.rect.h} / ${REGION_QUALITY_LABEL[state.cfg.regionQuality]}（${capLabel}）`
+      : '',
+  ].filter(Boolean).join(' · ');
   let summary = n
-    ? `已选 <b>${n}</b> 个目标${state.regionTarget ? `（区域 ${state.regionTarget.rect.w}×${state.regionTarget.rect.h}）` : ''} · ${w}×${h} @${state.cfg.fps}fps · ${state.cfg.audioMode === 'isolated' ? '隔离' : '全音轨'}`
+    ? `已选 <b>${n}</b> 个目标 · ${targetSummary} · ${state.cfg.fps} fps · 光标：${state.cfg.cursor ? '开' : '关'}${state.regionTarget ? ` · 范围边框：${state.cfg.regionShowBorder ? '开' : '关'}` : ''} · ${state.cfg.audioMode === 'isolated' ? '隔离' : '全音轨'}`
     : '先在左侧选择要录制的窗口或显示器（可多选，每路独立输出）';
   if (regionBlocked) summary += ' · <span class="muted">区域目标尚未选择音源</span>';
+  if (sizeBlocked) summary += ' · <span class="muted">存在不可用或不支持的输出尺寸</span>';
   const noticeKinds = noticeKindsOf(routeCfgs.flatMap((c) => c.audio.sources));
+  const sizeDesc = (i) => {
+    const it = plannedItems[i];
+    if (!it) return '';
+    if (it.status === 'ok' && it.source && it.output) {
+      return ` · 尺寸：${it.source.w}×${it.source.h} → ${it.output.w}×${it.output.h}`;
+    }
+    return ` · 尺寸不可用：${it.reason || it.status}`;
+  };
   return {
     mode: 'screen',
     dto: routeCfgs,
+    rawTargets,
+    planKey,
+    plannedItems,
     regionDisplayDevice,
     canStart,
     canExpand: n > 0,
@@ -815,11 +884,32 @@ function buildStartPlan() {
     buttonLabel: n > 1 ? `开始录制（${n} 路）` : '开始录制',
     summary,
     detail: [
-      ...routeCfgs.map((c) => `目标：${c._ui_label} · 音源：${(c._ui_track_labels || []).join('、') || '（无）'}`),
-      `输出目录：${outDir} · 成品格式：${fmt} · 画布 ${w}×${h} @${state.cfg.fps}fps`,
+      ...routeCfgs.map((c, i) => `目标：${c._ui_label}${sizeDesc(i)} · 音源：${(c._ui_track_labels || []).join('、') || '（无）'}`),
+      `输出目录：${outDir} · 成品格式：${fmt} · 输出分辨率：${capLabel} @${state.cfg.fps}fps`,
+      ...(state.regionTarget ? [`区域 ${state.regionTarget.rect.w}×${state.regionTarget.rect.h} / ${REGION_QUALITY_LABEL[state.cfg.regionQuality]}：画质只调整编码质量；帧率、分辨率档位与光标为本批视频路共用配置。`] : []),
     ],
     signature: JSON.stringify({ mode: 'screen', dto: routeCfgs, fmt }),
   };
+}
+
+let sizePlanSeq = 0;
+async function refreshSizePlan() {
+  if (state.recordMode !== 'screen' || typeof api.planVideoSizes !== 'function') return;
+  const plan = buildStartPlan();
+  if (!plan.rawTargets || plan.rawTargets.length === 0) {
+    state.sizePlan = { key: '', items: [], loading: false };
+    return;
+  }
+  const seq = ++sizePlanSeq;
+  state.sizePlan.loading = true;
+  try {
+    const items = await api.planVideoSizes(plan.rawTargets, state.cfg.resolutionCap);
+    if (seq !== sizePlanSeq) return;
+    state.sizePlan = { key: plan.planKey, items: Array.isArray(items) ? items : [], loading: false };
+    renderStartBar();
+  } catch (_) {
+    if (seq === sizePlanSeq) state.sizePlan.loading = false;
+  }
 }
 
 // M19b2/REQ-3 开始门禁：needs_notice 且未勾选「不再显示」时，
@@ -855,6 +945,23 @@ async function doStart(plan) {
       if (empty.length) {
         toast('warn', `${empty.map((c) => c._ui_label).join('、')} 没有任何音源：显示器目标请勾选该屏输出端点，或系统音频/麦克风；区域隔离请选择至少一个应用（不静默录制）`);
         return;
+      }
+      // AC-3：开始前无状态重查一次尺寸计划并与显示值比对；不同则提示重新确认，不启动。
+      if (typeof api.planVideoSizes === 'function' && plan.rawTargets?.length) {
+        const fresh = await api.planVideoSizes(plan.rawTargets, state.cfg.resolutionCap);
+        const prev = plan.plannedItems || [];
+        const changed = fresh.length !== plan.dto.length
+          || fresh.some((it, i) => !it || it.status !== 'ok'
+            || (prev[i]?.source && (it.source?.w !== prev[i].source.w || it.source?.h !== prev[i].source.h)));
+        state.sizePlan = { key: plan.planKey, items: fresh, loading: false };
+        if (changed) {
+          state.startConfirm = { phase: 'idle', signature: null };
+          toast('warn', '画面尺寸已变化或不可用，请重新确认');
+          return;
+        }
+        fresh.forEach((it, i) => {
+          if (it?.source) plan.dto[i].video.expected_source = it.source;
+        });
       }
       const { route_ids } = await api.startRoutes(plan.dto);
       route_ids.forEach((id, i) => registerRoute(id, {
@@ -1042,23 +1149,49 @@ const pendingStates = new Map();
 
 function mergePending(id, patch) {
   const prev = pendingStates.get(id) || {};
-  const incomingState = patch.state ? mapState(patch.state) : undefined;
-  let state = incomingState || prev.state;
+  const prevVersioned = Number.isFinite(prev.revision);
+  const nextVersioned = Number.isFinite(patch.revision);
+  // 未知路也遵守单调 revision；旧/重复事件不得复活 shown 或覆盖首因。
+  if (prevVersioned && nextVersioned && patch.revision <= prev.revision) return false;
+  let accepted = patch;
+  if (prevVersioned && !nextVersioned) {
+    // 旧无 revision 数据只走状态通道，不覆盖已版本化元数据/诊断。
+    accepted = { ...patch };
+    delete accepted.region_recording;
+    delete accepted.capture_warning;
+    delete accepted.revision;
+  }
+  const incomingState = accepted.state ? mapState(accepted.state) : undefined;
+  let nextState = incomingState || prev.state;
   // REQ-12：注册前缓存的事件同样受终态单调护栏约束——已缓存 done/failed 后，
   // 迟到的更早状态不得覆盖；done（成品就绪）优先于 failed。
   if (prev.state && isTerminal(prev.state)) {
-    if (!incomingState || !isTerminal(incomingState)) state = prev.state;
-    else state = prev.state === 'done' || incomingState === 'done' ? 'done' : 'failed';
+    if (!incomingState || !isTerminal(incomingState)) nextState = prev.state;
+    else nextState = prev.state === 'done' || incomingState === 'done' ? 'done' : 'failed';
   }
+  const previousRegion = prev.region_recording;
+  const incomingRegion = accepted.region_recording;
+  const regionRecording = incomingRegion
+    ? {
+        ...(previousRegion || {}),
+        ...incomingRegion,
+        ...(incomingRegion.border_error === undefined && previousRegion?.border_error
+          ? { border_error: previousRegion.border_error }
+          : {}),
+      }
+    : previousRegion;
   pendingStates.set(id, {
     ...prev,
-    ...patch,
-    state,
-    error: patch.error || prev.error,
-    paths: patch.paths || prev.paths,
-    final_path: patch.final_path || prev.final_path,
-    stop_notice: patch.stop_notice || prev.stop_notice,
+    ...accepted,
+    state: nextState,
+    error: accepted.error || prev.error,
+    paths: accepted.paths || prev.paths,
+    final_path: accepted.final_path || prev.final_path,
+    stop_notice: prev.stop_notice || accepted.stop_notice,
+    region_recording: regionRecording,
+    capture_warning: accepted.capture_warning || prev.capture_warning,
   });
+  return true;
 }
 
 // ---------------------------------------------------------------------------
@@ -1115,6 +1248,16 @@ function routeCard(r) {
     ? `<span class="route-timer small muted">已停止</span>`
     : `<span class="route-timer" data-timer="${r.id}">${fmtTime(Date.now() - r.startedAt)}</span>`;
 
+  const regionMetaHtml = r.regionRecording ? (() => {
+    const rr = r.regionRecording;
+    const borderLabel = {
+      off: '范围边框：关闭', shown: '范围边框：显示中',
+      closed: '范围边框：已关闭', unavailable: '范围边框：不可用',
+    }[rr.border] || `范围边框：${rr.border || '未知'}`;
+    const rect = rr.rect ? `区域 ${rr.rect.w}×${rr.rect.h} · ` : '';
+    return `<div class="muted" style="font-size:12px;margin:5px 0;">${esc(rect)}${esc(REGION_QUALITY_LABEL[rr.quality] || rr.quality || '未知画质')} · ${esc(rr.fps)} fps · 光标：${rr.cursor ? '开' : '关'} · ${esc(borderLabel)}</div>`;
+  })() : '';
+
   let bodyHtml = '';
   if (running) {
     // route_level 暂无数据源（M9-B §8-1）：真实模式下录制 3s 无电平事件则如实标注
@@ -1138,6 +1281,18 @@ function routeCard(r) {
   const noticeHtml = r.stopNotice
     ? `<div class="route-err">${esc(r.stopNotice.code)}${r.stopNotice.endpoint ? `（${esc(r.stopNotice.endpoint)}）` : ''}：${esc(r.stopNotice.detail || '目标端点已失效；已保留已录制内容')}</div>`
     : '';
+  // B19（REQ-9 / ui-spec §3.5）：error 与 borderError 诊断完全一致（code+message 均相同）时
+  // 只渲染一个 route-err（保留先渲染的 r.error 块）；不同诊断各自保留。盲尾缀移除：冻结元数据行
+  // 已示「范围边框：异常关闭」，诊断文案本身已含「请检查成品」。仅影响渲染，不改卡片数据。
+  const borderSameAsError = r.borderError && r.error
+    && r.borderError.code === r.error.code
+    && r.borderError.message === r.error.message;
+  const borderErrorHtml = r.borderError && !borderSameAsError
+    ? `<div class="route-err">${esc(r.borderError.code)}：${esc(r.borderError.message)}</div>`
+    : '';
+  const captureWarningHtml = r.captureWarning
+    ? `<div class="notice warn" style="margin:6px 0;">${esc(r.captureWarning.code)}：${esc(r.captureWarning.message)}</div>`
+    : '';
 
   return `
     <div class="route-card ${cls}">
@@ -1147,9 +1302,12 @@ function routeCard(r) {
         <span class="badge ${tone}">${r.state === 'recording' ? '<span class="rec-dot"></span>' : ''}${stateLabel}</span>
       </div>
       ${timer}
+      ${regionMetaHtml}
       ${bodyHtml}
       ${errHtml}
       ${noticeHtml}
+      ${borderErrorHtml}
+      ${captureWarningHtml}
       <div class="route-foot">
         <span class="spacer"></span>
         ${running ? `<button class="btn-sm btn-rec" data-stop="${r.id}">停止</button>` : ''}
@@ -1174,6 +1332,14 @@ setInterval(() => {
 // ---------------------------------------------------------------------------
 // 事件（Channel）
 // ---------------------------------------------------------------------------
+function routeEventMeta(evt) {
+  return {
+    revision: evt.revision,
+    region_recording: evt.region_recording,
+    capture_warning: evt.capture_warning,
+  };
+}
+
 subscribeEvents((evt) => {
   switch (evt.event) {
     case '_snapshot': {
@@ -1197,10 +1363,26 @@ subscribeEvents((evt) => {
     case 'route_state': {
       const r = state.routes.get(evt.id);
       if (!r) {
-        mergePending(evt.id, { state: evt.state, final_path: evt.final_path, stop_notice: evt.stop_notice });
+        mergePending(evt.id, {
+          state: evt.state, final_path: evt.final_path, stop_notice: evt.stop_notice,
+          ...routeEventMeta(evt),
+        });
         return;
       }
-      applyRouteState(r, evt.state, evt.final_path, evt.stop_notice);
+      applyRouteState(r, evt.state, evt.final_path, evt.stop_notice, routeEventMeta(evt));
+      renderRoutes();
+      break;
+    }
+    case 'capture_warning': {
+      // 非终态独立诊断：只合并 sticky warning，绝不复用 route_error。
+      const r = state.routes.get(evt.id);
+      if (!r) {
+        mergePending(evt.id, {
+          state: evt.state, stop_notice: evt.stop_notice, ...routeEventMeta(evt),
+        });
+        return;
+      }
+      applyRouteState(r, evt.state || r.state, evt.final_path || null, evt.stop_notice || null, routeEventMeta(evt));
       renderRoutes();
       break;
     }
@@ -1221,13 +1403,15 @@ subscribeEvents((evt) => {
           state: 'failed',
           error: { code: evt.code, message: evt.message },
           stop_notice: evt.stop_notice,
+          ...routeEventMeta(evt),
         });
         return;
       }
       // route_error 为终态事件（M9-B §3.3）；后续若仍有 route_finalized（保留内容的
       // 优雅停止）则以 finalize 为准覆盖状态，错误框保留展示。
-      applyRouteError(r, evt.code, evt.message, evt.severity);
-      if (evt.stop_notice) r.stopNotice = evt.stop_notice;
+      const changed = applyRouteError(r, evt.code, evt.message, evt.severity, routeEventMeta(evt));
+      if (!changed) break;
+      if (evt.stop_notice && !r.stopNotice) r.stopNotice = evt.stop_notice;
       renderRoutes();
       toast(evt.severity === 'error' ? 'err' : 'warn', `${r.label}：${evt.message}`);
       break;
@@ -1235,19 +1419,20 @@ subscribeEvents((evt) => {
     case 'route_finalized': {
       const r = state.routes.get(evt.id);
       if (!r) {
-        mergePending(evt.id, {
+        const changed = mergePending(evt.id, {
           state: 'finalized',
           final_path: evt.path,
           path: evt.path,
           paths: evt.paths,
           stop_notice: evt.stop_notice,
+          ...routeEventMeta(evt),
         });
-        toast('ok', '录制已就绪', evt.path);
+        if (changed) toast('ok', '录制已就绪', evt.path);
         renderRoutes();
         break;
       }
-      applyRouteFinalized(r, evt.path, evt.paths, evt.stop_notice);
-      toast('ok', `${r ? r.label : '录制'}已就绪`, evt.path);
+      const changed = applyRouteFinalized(r, evt.path, evt.paths, evt.stop_notice, routeEventMeta(evt));
+      if (changed) toast('ok', `${r.label}已就绪`, evt.path);
       renderRoutes();
       break;
     }
@@ -1325,6 +1510,17 @@ function renderShotHistory() {
     : `<div class="empty">${ICONS.inbox}<br>本次会话还没有截图</div>`;
 }
 
+// AC-8 / AC-9：清除已确认未开录的区域目标（只移除区域，不触碰其他选中目标/在录路由/文件，
+// 并使任何在途请求代次失效，防迟到确认复活）。
+function clearRegionSelection() {
+  state.regionTarget = null;
+  state.regionRequestId = null;
+  state.startConfirm = { phase: 'idle', signature: null };
+  renderConfig();
+  refreshSizePlan();
+  renderStartBar();
+}
+
 // M18/REQ-21：主窗先建立监听并确认就绪，再打开 record overlay。
 let regionListenerPromise = null;
 function ensureRegionTargetListener() {
@@ -1332,7 +1528,7 @@ function ensureRegionTargetListener() {
     regionListenerPromise = Promise.all([
       api.listenRegionTarget((payload) => {
         if (!payload || !payload.rect) return;
-        // M18b：只接受当前 request_id 的事件；stale 不写 state、不 toast。
+        // M18b + 009B AC-9：只接受当前 request_id 的单次交付；stale/已清除后迟到事件忽略。
         if (!state.regionRequestId || payload.request_id !== state.regionRequestId) {
           console.debug('[app] 忽略 stale region_target_added:', payload.request_id, '当前:', state.regionRequestId);
           return;
@@ -1344,13 +1540,14 @@ function ensureRegionTargetListener() {
         };
         state.regionRequestId = null; // 成功交付：当前请求结束
         renderConfig();
+        refreshSizePlan();
         renderStartBar();
         toast('ok', `区域已就绪：${payload.rect.w} × ${payload.rect.h}`);
       }),
       api.listenRegionRecordCancelled((payload) => {
         if (!payload || payload.request_id !== state.regionRequestId) return;
+        // 009B AC-8：取消本次框选仅结束本次请求，保留既有已确认区域（首次框选时本就为 null）。
         state.regionRequestId = null;
-        state.regionTarget = null;
         renderConfig();
         renderStartBar();
       }),
@@ -1372,12 +1569,9 @@ $('#btn-region-record').addEventListener('click', async (e) => {
   btn.disabled = true;
   try {
     await ensureRegionTargetListener();
-    // 新一轮框选先清空旧区域目标：Esc 取消后不得残留上一次选区。
-    state.regionTarget = null;
+    // 009B AC-8：重选框选不提前清空旧区域；仅在新区域成功确认时替换，取消/失败保留旧区域。
     const requestId = newRegionRequestId();
     state.regionRequestId = requestId;
-    renderConfig();
-    renderStartBar();
     await api.openRegionOverlay('record', requestId);
   } catch (err) {
     state.regionRequestId = null;

@@ -9,8 +9,6 @@
 
 use std::sync::{Arc, Mutex};
 
-use crate::canvas::bgra_to_nv12;
-
 /// 单显示器帧内裁剪矩形（半开区间；相对显示器帧左上角）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RegionCrop {
@@ -115,47 +113,6 @@ impl CaptureLossLatch {
     }
 }
 
-/// 裁剪后同尺寸 BGRA → NV12 转换器（无缩放、无黑边；区域尺寸＝唯一编码尺寸）。
-pub struct RegionConverter {
-    width: u32,
-    height: u32,
-    nv12: Vec<u8>,
-}
-
-impl RegionConverter {
-    pub fn new(width: u32, height: u32) -> Self {
-        assert!(
-            width >= 2 && height >= 2 && width % 2 == 0 && height % 2 == 0,
-            "区域 NV12 尺寸必须为 ≥2 的偶数（得到 {width}x{height}）"
-        );
-        Self {
-            width,
-            height,
-            nv12: vec![0u8; width as usize * height as usize * 3 / 2],
-        }
-    }
-
-    pub fn size(&self) -> (u32, u32) {
-        (self.width, self.height)
-    }
-
-    /// 将裁剪后的紧凑 BGRA 转为同尺寸 NV12（尺寸不符 → 明确 panic，属实现错误）。
-    pub fn convert_exact(&mut self, bgra: &[u8], width: u32, height: u32) -> &[u8] {
-        assert_eq!(
-            (width, height),
-            (self.width, self.height),
-            "区域 BGRA 尺寸必须与转换器一致"
-        );
-        assert_eq!(
-            bgra.len(),
-            width as usize * height as usize * 4,
-            "区域 BGRA 字节长度不符"
-        );
-        bgra_to_nv12(bgra, width, height, &mut self.nv12);
-        &self.nv12
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -199,14 +156,5 @@ mod tests {
         latch.latch("显示器移除");
         latch.latch("几何变化");
         assert_eq!(latch.get().as_deref(), Some("显示器移除"));
-    }
-
-    #[test]
-    fn unit_region_converter_is_same_size_nv12() {
-        let mut conv = RegionConverter::new(4, 2);
-        let bgra = vec![0u8; 4 * 2 * 4];
-        let out = conv.convert_exact(&bgra, 4, 2);
-        assert_eq!(out.len(), 4 * 2 * 3 / 2);
-        assert_eq!(conv.size(), (4, 2));
     }
 }

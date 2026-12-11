@@ -15,7 +15,7 @@ use rustfft::num_complex::Complex;
 use rustfft::FftPlanner;
 use sr_audio::wasapi::AudioSourceSpec;
 use sr_pipeline::route::{
-    start_routes_with_encoder, MultiRouteConfig, RouteError, RouteTarget, VideoCfg,
+    start_routes_with_encoder, MultiRouteConfig, RouteError, RouteTarget, VideoCfg, VideoQuality,
 };
 
 static GATE: Mutex<()> = Mutex::new(());
@@ -154,8 +154,9 @@ fn it_multi_route_audio_dual_isolated_fft() {
     let cfg = |pid: u32| MultiRouteConfig {
         target: RouteTarget::Monitor { index: 0 },
         video: VideoCfg {
-            canvas_w: 640,
-            canvas_h: 360,
+            quality: VideoQuality::Hd,
+            resolution_cap: sr_pipeline::route::ResolutionCap::Original,
+            expected_source: None,
             fps: 30,
             cursor: false,
         },

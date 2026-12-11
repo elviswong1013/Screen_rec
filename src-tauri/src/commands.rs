@@ -21,9 +21,9 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::RecvTimeoutError;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -46,6 +46,10 @@ use sr_pipeline::route::{
 use sr_pipeline::{naming, probe, recovery};
 use sr_shot::screenshot::{self, ScreenRect, ScreenshotRequest, ShotError, ShotTarget};
 
+use crate::region_border::{
+    BorderConfig, BorderError, BorderFault, BorderStatus, BorderToken, DisposeOutcome,
+    HealthAspect, PhysicalRect, RegionBorderManager, WindowsBorderNative,
+};
 use crate::settings::{AudioMode, EncoderSetting, Settings};
 use crate::SettingsState;
 
@@ -92,11 +96,69 @@ pub enum TargetIn {
     },
 }
 
-/// 固定输出画布（D6：启动时固定宽高/fps/像素格式）。
+/// 009A：二维整数尺寸 DTO（用于预览源尺寸/输出尺寸与 `expected_source`）。
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct SizeInOut {
+    pub w: u32,
+    pub h: u32,
+}
+
+/// 009A：共享输出分辨率长边上限档位（AC-2；默认 `original`）。
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ResolutionCapIn {
+    #[default]
+    Original,
+    #[serde(rename = "3840")]
+    Max3840,
+    #[serde(rename = "2560")]
+    Max2560,
+    #[serde(rename = "1920")]
+    Max1920,
+    #[serde(rename = "1280")]
+    Max1280,
+}
+
+impl From<ResolutionCapIn> for route::ResolutionCap {
+    fn from(cap: ResolutionCapIn) -> Self {
+        match cap {
+            ResolutionCapIn::Original => Self::Original,
+            ResolutionCapIn::Max3840 => Self::Max3840,
+            ResolutionCapIn::Max2560 => Self::Max2560,
+            ResolutionCapIn::Max1920 => Self::Max1920,
+            ResolutionCapIn::Max1280 => Self::Max1280,
+        }
+    }
+}
+
+/// 009A AC-3：无状态只读尺寸计划单路结果。
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+pub struct PlannedSizeOut {
+    /// `"ok"` | `"unavailable"` | `"unsupported"`
+    pub status: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<SizeInOut>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output: Option<SizeInOut>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+/// 视频配置 DTO（009A：随源比例 + 共享长边上限档位 + 可选预览首帧校验）。
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub struct VideoCfgIn {
+    /// 历史兼容字段（可选，不再用于固定画布编码）。
+    #[serde(default)]
     pub canvas_w: u32,
+    /// 历史兼容字段（可选，不再用于固定画布编码）。
+    #[serde(default)]
     pub canvas_h: u32,
+    /// 009A：长边上限档位（缺省 `original`）。
+    #[serde(default)]
+    pub resolution_cap: ResolutionCapIn,
+    /// 009A AC-3：UI 预览源尺寸（后端首帧权威比对；托盘/直调省略为 None）。
+    #[serde(default)]
+    pub expected_source: Option<SizeInOut>,
     pub fps: u32,
     /// 光标捕获开关（REQ-11：默认开）。
     #[serde(default = "default_cursor")]
@@ -130,6 +192,28 @@ pub struct AudioPlanIn {
     pub sources: Vec<AudioSourceIn>,
 }
 
+/// 区域画质档位（007/REQ-1；typed DTO，snake_case：`"hd"` | `"standard"` | `"high"`）。
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum RegionQualityIn {
+    #[default]
+    Hd,
+    Standard,
+    High,
+}
+
+/// 区域控制选项（007/REQ-3/4；仅 region 目标可携带）。缺省 = 旧请求（hd/边框关）：
+/// 内层字段缺失各取默认；内层 `null`/未知枚举/错类型 → 反序列化拒绝（不静默回落）。
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct RegionOptionsIn {
+    /// 画质档位（缺省 hd = 12M 现状）。
+    #[serde(default)]
+    pub quality: RegionQualityIn,
+    /// 录制边框指示（缺省关；当前仅解析，B 阶段接线）。
+    #[serde(default)]
+    pub show_border: bool,
+}
+
 /// 单路录制配置（§3.3 `RouteConfig`）。
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct RouteConfigIn {
@@ -137,6 +221,9 @@ pub struct RouteConfigIn {
     pub video: VideoCfgIn,
     pub audio: AudioPlanIn,
     pub output_dir: String,
+    /// 007：区域控制选项（缺失/`null` → `None`；窗口/显示器携带非 null 由 planner 拒绝）。
+    #[serde(default)]
+    pub region_options: Option<RegionOptionsIn>,
 }
 
 /// 截图请求（`output_dir` 省略时取设置中的输出目录）。
@@ -380,9 +467,27 @@ pub enum EventOut {
     RouteState {
         id: String,
         state: String,
+        revision: u64,
         /// M16/REQ-12：停止原因（无 → 省略）。
         #[serde(skip_serializing_if = "Option::is_none")]
         stop_notice: Option<StopNoticeOut>,
+        /// 007：区域录制冻结元数据与边框状态（非区域 → 省略）。
+        #[serde(skip_serializing_if = "Option::is_none")]
+        region_recording: Option<RegionRecordingOut>,
+        /// 007：跨路捕获诊断警告（无 → 省略）。
+        #[serde(skip_serializing_if = "Option::is_none")]
+        capture_warning: Option<DiagOut>,
+    },
+    /// 007：非终态独立捕获警告（不走 route_error）。
+    CaptureWarning {
+        id: String,
+        state: String,
+        revision: u64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        stop_notice: Option<StopNoticeOut>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        region_recording: Option<RegionRecordingOut>,
+        capture_warning: DiagOut,
     },
     /// 电平（≤10Hz，hub 节流）。当前管线无读数来源，见模块注释。
     RouteLevel { id: String, track: String, rms: f32 },
@@ -392,20 +497,58 @@ pub enum EventOut {
         code: String,
         message: String,
         severity: String,
+        revision: u64,
         /// M16/REQ-12：停止原因（无 → 省略）。
         #[serde(skip_serializing_if = "Option::is_none")]
         stop_notice: Option<StopNoticeOut>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        region_recording: Option<RegionRecordingOut>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        capture_warning: Option<DiagOut>,
     },
     /// 成品就绪（停止后经事件通知，REQ-31）。
     RouteFinalized {
         id: String,
         path: String,
+        revision: u64,
         /// M16/REQ-12：停止原因（无 → 省略）。
         #[serde(skip_serializing_if = "Option::is_none")]
         stop_notice: Option<StopNoticeOut>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        region_recording: Option<RegionRecordingOut>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        capture_warning: Option<DiagOut>,
     },
     /// 崩溃残留被发现（UI 提示收尾/丢弃，REQ-22）。
     RecoveryFound { session: SessionOut },
+}
+
+/// 007：区域录制冻结几何（与 UI `region_recording.rect` 对齐）。
+#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
+pub struct RegionRectOut {
+    pub x: i32,
+    pub y: i32,
+    pub w: u32,
+    pub h: u32,
+}
+
+/// 007：脱敏诊断载荷（用于 `border_error` 与 `capture_warning`）。
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+pub struct DiagOut {
+    pub code: String,
+    pub message: String,
+}
+
+/// 007：区域录制冻结元数据与边框状态（与 `ui/app.js` / `ui/route-state.js` 对齐）。
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+pub struct RegionRecordingOut {
+    pub rect: RegionRectOut,
+    pub quality: RegionQualityIn,
+    pub fps: u32,
+    pub cursor: bool,
+    pub border: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub border_error: Option<DiagOut>,
 }
 
 /// `subscribe` 返回的当前状态快照（REQ-31：UI 重载后以快照恢复视图）。
@@ -430,11 +573,18 @@ pub struct StopNoticeOut {
 pub struct RouteStateOut {
     pub id: String,
     pub state: String,
+    pub revision: u64,
     /// 终态（finalized）时的成品路径；其余为 null。
     pub final_path: Option<String>,
     /// M16/REQ-12：停止原因（非端点失效 → 省略字段，保持既有 JSON 形状）。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stop_notice: Option<StopNoticeOut>,
+    /// 007：区域录制冻结元数据与边框状态（非区域 → 省略）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub region_recording: Option<RegionRecordingOut>,
+    /// 007：跨路捕获诊断警告（无 → 省略）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub capture_warning: Option<DiagOut>,
 }
 
 /// M19b1/REQ-1：活动路由计数快照（按 route id；终态不计）。
@@ -458,21 +608,119 @@ pub struct CommandsState {
     last_routes: Mutex<Option<Vec<RouteConfigIn>>>,
     /// M16/REQ-12：快照生成与 Hub 提交串行化（A 取旧快照 / B 提交终态不得交错回退）。
     snapshot_lock: Mutex<()>,
+    /// 路状态事件的“读当前槽 + 交付”串行化：停止/收尾与启动发布不得交错成
+    /// `stopping` 之后又送达旧 `recording`。事件仍在 `routes` 锁外发送。
+    state_events: Mutex<()>,
+    /// 007：懒初始化的范围边框管理器（首个录制请求时初始化；失败锁存）。
+    border_service: OnceLock<Result<Arc<RegionBorderManager>, String>>,
+    /// 007（AC-3/AC-6）：清理未知门禁；一旦置位阻止新录制至安全重启，不影响已有路收尾。
+    cleanup_unknown: Mutex<Option<String>>,
+    /// 007：在途启动互斥与取消标记（`stop_all` 置位；退出启动流程由 RAII 归还）。
+    in_flight: Mutex<Option<Arc<AtomicBool>>>,
+    /// 测试专用：卡在“已读槽、未发送”的确定性交错点；生产不编译该字段。
+    #[cfg(test)]
+    state_publish_hook: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
 }
 
 struct RouteSlot {
     /// 纯录音/视频路句柄；仅测试夹具可为 None（生产启动路径必为 Some）。
     handle: Option<Arc<ActiveRoute>>,
     state: String,
+    revision: u64,
     final_path: Option<String>,
     /// M16/REQ-12：路级停止原因（端点失效）。
     stop_notice: Option<StopNoticeOut>,
+    /// 007：本路绑定的边框令牌（仅 `show_border == true` 的区域路持有）。
+    border_token: Option<BorderToken>,
+    /// 007：区域录制冻结元数据与边框状态。
+    region_recording: Option<RegionRecordingOut>,
+    /// 007：跨路捕获诊断警告（sticky）。
+    capture_warning: Option<DiagOut>,
+}
+
+struct SlotEntry {
+    id: String,
+    handle: Option<Arc<ActiveRoute>>,
+    border_token: Option<BorderToken>,
+    region_recording: Option<RegionRecordingOut>,
+}
+
+struct InFlightGuard<'a> {
+    state: &'a CommandsState,
+    cancel: Arc<AtomicBool>,
+}
+
+impl InFlightGuard<'_> {
+    fn is_cancelled(&self) -> bool {
+        self.cancel.load(Ordering::Acquire)
+    }
+}
+
+impl Drop for InFlightGuard<'_> {
+    fn drop(&mut self) {
+        *self.state.in_flight.lock().expect("启动互斥锁") = None;
+    }
+}
+
+#[cfg(test)]
+struct FakeActiveRoute {
+    is_audio_only: bool,
+    stopped: AtomicBool,
+    stop_notice: Mutex<Option<StopNotice>>,
+    stopping_hook: Mutex<Option<Box<dyn FnOnce() + Send + 'static>>>,
+    attach_result: bool,
+}
+
+#[cfg(test)]
+impl FakeActiveRoute {
+    fn video(attach_result: bool) -> Self {
+        Self {
+            is_audio_only: false,
+            stopped: AtomicBool::new(false),
+            stop_notice: Mutex::new(None),
+            stopping_hook: Mutex::new(None),
+            attach_result,
+        }
+    }
+
+    fn audio() -> Self {
+        Self {
+            is_audio_only: true,
+            stopped: AtomicBool::new(false),
+            stop_notice: Mutex::new(None),
+            stopping_hook: Mutex::new(None),
+            attach_result: true,
+        }
+    }
+
+    fn fire_stopping_hook(&self) {
+        let hook = self.stopping_hook.lock().expect("fake hook").take();
+        if let Some(hook) = hook {
+            hook();
+        }
+    }
 }
 
 /// 活动路由句柄（视频路 / 纯录音会话）。
 enum ActiveRoute {
     Video(RouteHandle),
     AudioOnly(AudioOnlyHandle),
+    #[cfg(test)]
+    Fake(Arc<FakeActiveRoute>),
+}
+
+impl std::fmt::Debug for ActiveRoute {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Video(_) => f.write_str("ActiveRoute::Video"),
+            Self::AudioOnly(_) => f.write_str("ActiveRoute::AudioOnly"),
+            #[cfg(test)]
+            Self::Fake(fake) => f
+                .debug_struct("ActiveRoute::Fake")
+                .field("is_audio_only", &fake.is_audio_only)
+                .finish(),
+        }
+    }
 }
 
 /// 收尾结果（视频 = MKV 成品；纯录音 = 各来源 WAV）。
@@ -487,6 +735,33 @@ impl ActiveRoute {
         match self {
             Self::Video(h) => h.request_stop(),
             Self::AudioOnly(h) => h.request_stop(),
+            #[cfg(test)]
+            Self::Fake(f) => f.stopped.store(true, Ordering::Release),
+        }
+    }
+
+    /// 007：带原因请求停止（仅视频路有效，不覆盖已有更早首因）。
+    fn request_stop_with_notice(&self, notice: StopNotice) {
+        match self {
+            Self::Video(h) => h.request_stop_with_notice(notice),
+            Self::AudioOnly(h) => h.request_stop(),
+            #[cfg(test)]
+            Self::Fake(f) => {
+                let mut slot = f.stop_notice.lock().expect("fake notice");
+                if slot.is_none() {
+                    *slot = Some(notice);
+                }
+                f.stopped.store(true, Ordering::Release);
+            }
+        }
+    }
+
+    fn is_audio_only(&self) -> bool {
+        match self {
+            Self::Video(_) => false,
+            Self::AudioOnly(_) => true,
+            #[cfg(test)]
+            Self::Fake(f) => f.is_audio_only,
         }
     }
 
@@ -495,6 +770,8 @@ impl ActiveRoute {
         match self {
             Self::Video(h) => h.wait_finalized(timeout).map(RouteOutcome::Video),
             Self::AudioOnly(h) => h.wait_finalized(timeout).map(RouteOutcome::AudioOnly),
+            #[cfg(test)]
+            Self::Fake(_) => Err(RouteError::WaitTimeout),
         }
     }
 
@@ -503,6 +780,108 @@ impl ActiveRoute {
         match self {
             Self::Video(h) => h.stop_notice().as_ref().map(notice_out),
             Self::AudioOnly(_) => None,
+            #[cfg(test)]
+            Self::Fake(f) => f
+                .stop_notice
+                .lock()
+                .expect("fake notice")
+                .as_ref()
+                .map(notice_out),
+        }
+    }
+}
+
+/// 007 极薄管线接缝（生产零成本转发 `sr_pipeline::route`，单元测试可注入 Fake）。
+trait PipelineBackend {
+    fn start_video(
+        &self,
+        cfgs: Vec<MultiRouteConfig>,
+        settings: &Settings,
+    ) -> Result<Vec<ActiveRoute>, RouteError>;
+    fn start_audio(
+        &self,
+        config: AudioOnlyConfig,
+        settings: &Settings,
+    ) -> Result<ActiveRoute, RouteError>;
+    fn abort_video(&self, handles: Vec<ActiveRoute>) -> Result<(), RouteError>;
+    fn attach_stopping(
+        &self,
+        handle: &ActiveRoute,
+        hook: Box<dyn FnOnce() + Send + 'static>,
+    ) -> bool;
+    fn stop_and_wait_audio(
+        &self,
+        handle: &ActiveRoute,
+        timeout: Duration,
+    ) -> Result<(), RouteError>;
+}
+
+struct RealPipeline;
+
+impl PipelineBackend for RealPipeline {
+    fn start_video(
+        &self,
+        cfgs: Vec<MultiRouteConfig>,
+        settings: &Settings,
+    ) -> Result<Vec<ActiveRoute>, RouteError> {
+        let encoder = encoder_override(settings);
+        let handles = route::start_routes_with_options_rate_container_and_privacy(
+            cfgs,
+            encoder,
+            settings.keep_segments,
+            settings.audio_sample_rate,
+            settings.output_container,
+            settings.include_window_title_in_filename,
+        )?;
+        Ok(handles.into_iter().map(ActiveRoute::Video).collect())
+    }
+
+    fn start_audio(
+        &self,
+        config: AudioOnlyConfig,
+        settings: &Settings,
+    ) -> Result<ActiveRoute, RouteError> {
+        let handle = route::start_audio_only_with_options_and_rate(
+            config,
+            settings.keep_segments,
+            settings.audio_sample_rate,
+        )?;
+        Ok(ActiveRoute::AudioOnly(handle))
+    }
+
+    fn abort_video(&self, handles: Vec<ActiveRoute>) -> Result<(), RouteError> {
+        let raw: Vec<RouteHandle> = handles
+            .into_iter()
+            .filter_map(|h| match h {
+                ActiveRoute::Video(v) => Some(v),
+                _ => None,
+            })
+            .collect();
+        route::abort_started_routes(raw)
+    }
+
+    fn attach_stopping(
+        &self,
+        handle: &ActiveRoute,
+        hook: Box<dyn FnOnce() + Send + 'static>,
+    ) -> bool {
+        match handle {
+            ActiveRoute::Video(h) => h.on_capture_stopping(hook),
+            _ => false,
+        }
+    }
+
+    fn stop_and_wait_audio(
+        &self,
+        handle: &ActiveRoute,
+        timeout: Duration,
+    ) -> Result<(), RouteError> {
+        match handle {
+            ActiveRoute::AudioOnly(h) => {
+                h.request_stop();
+                h.wait_finalized(timeout).map(|_| ())
+            }
+            _ => Ok(()),
         }
     }
 }
@@ -525,7 +904,90 @@ impl CommandsState {
             recoveries: Mutex::new(Vec::new()),
             last_routes: Mutex::new(None),
             snapshot_lock: Mutex::new(()),
+            state_events: Mutex::new(()),
+            border_service: OnceLock::new(),
+            cleanup_unknown: Mutex::new(None),
+            in_flight: Mutex::new(None),
+            #[cfg(test)]
+            state_publish_hook: Mutex::new(None),
         }
+    }
+
+    /// 007：记录首个清理未知原因（幂等首因，阻止后续新录制至安全重启）。
+    fn set_cleanup_unknown(&self, reason: String) {
+        let mut slot = self.cleanup_unknown.lock().expect("清理未知锁");
+        if slot.is_none() {
+            *slot = Some(redact_error_text(&reason));
+        }
+    }
+
+    fn check_cleanup_unknown(&self) -> Result<(), String> {
+        if let Some(reason) = self.cleanup_unknown.lock().expect("清理未知锁").clone() {
+            return Err(invalid(
+                "E_CLEANUP_UNKNOWN",
+                format!("存在未确认的清理状态，已阻止新录制，请退出并重开应用：{reason}"),
+            ));
+        }
+        Ok(())
+    }
+
+    fn acquire_in_flight(&self) -> Result<InFlightGuard<'_>, String> {
+        let mut slot = self.in_flight.lock().expect("启动互斥锁");
+        if slot.is_some() {
+            return Err(invalid("E_ALREADY_RECORDING", "已有录制正在启动中，请稍候"));
+        }
+        let cancel = Arc::new(AtomicBool::new(false));
+        *slot = Some(Arc::clone(&cancel));
+        Ok(InFlightGuard {
+            state: self,
+            cancel,
+        })
+    }
+
+    /// 007：懒初始化单一范围边框管理器，并绑定唯一故障监听线程。
+    fn border_manager(self: &Arc<Self>) -> Result<Arc<RegionBorderManager>, String> {
+        self.border_service
+            .get_or_init(|| {
+                let mgr = Arc::new(
+                    RegionBorderManager::spawn(WindowsBorderNative::new(), BorderConfig::default())
+                        .map_err(|e| border_error_message(&e))?,
+                );
+                if let Some(rx) = mgr.take_fault_receiver() {
+                    spawn_border_fault_loop(Arc::downgrade(self), Arc::clone(&mgr), rx);
+                }
+                Ok(mgr)
+            })
+            .clone()
+    }
+
+    /// 007：测试注入 FakeNative 边框管理器（复用同一故障监听与退出路径）。
+    #[cfg(test)]
+    fn install_border_manager(self: &Arc<Self>, mgr: Arc<RegionBorderManager>) {
+        let _ = self.border_service.set(Ok(Arc::clone(&mgr)));
+        if let Some(rx) = mgr.take_fault_receiver() {
+            spawn_border_fault_loop(Arc::downgrade(self), mgr, rx);
+        }
+    }
+
+    /// 007：应用退出清理。未初始化边框服务时不创建；已初始化则先失效活动令牌再关闭。
+    pub(crate) fn shutdown_border_service(&self) {
+        if let Some(flag) = self.in_flight.lock().expect("启动互斥锁").as_ref() {
+            flag.store(true, Ordering::Release);
+        }
+        let Some(Ok(mgr)) = self.border_service.get() else {
+            return;
+        };
+        let tokens: Vec<BorderToken> = self
+            .routes
+            .lock()
+            .expect("路由表锁")
+            .values()
+            .filter_map(|slot| slot.border_token)
+            .collect();
+        for token in tokens {
+            mgr.invalidate(token);
+        }
+        let _ = mgr.shutdown();
     }
 
     /// 记录最近一次成功启动的配置（托盘「开始」语义 = 重放该配置）。
@@ -538,8 +1000,11 @@ impl CommandsState {
         self.last_routes.lock().expect("最近配置锁").clone()
     }
 
-    /// 是否仍有活动（非终态）路由（托盘「开始」防重复）。
+    /// 是否仍有活动（非终态）路由或在途启动（托盘「开始」防重复）。
     pub(crate) fn has_active_routes(&self) -> bool {
+        if self.in_flight.lock().expect("启动互斥锁").is_some() {
+            return true;
+        }
         self.routes
             .lock()
             .expect("路由表锁")
@@ -576,31 +1041,115 @@ impl CommandsState {
             .collect()
     }
 
-    /// 注册一组（同 handle 的）路由、发布 `recording` 状态并启动收尾监视线程。
-    fn launch_group(&self, app: &AppHandle, ids: Vec<String>, handle: Arc<ActiveRoute>) {
-        {
-            let mut routes = self.routes.lock().expect("路由表锁");
-            for id in &ids {
-                routes.insert(
-                    id.clone(),
-                    RouteSlot {
-                        handle: Some(handle.clone()),
-                        state: STATE_RECORDING.to_string(),
-                        final_path: None,
-                        stop_notice: None,
-                    },
-                );
-            }
-        }
-        self.publish_snapshot();
-        for id in &ids {
-            self.hub.publish_alert(EventOut::RouteState {
+    /// 一次提交整批路由槽：任一 id 已存在即零插入。调用方必须已完成启动准备。
+    #[cfg(test)]
+    fn commit_route_slots(
+        &self,
+        entries: &[(String, Option<Arc<ActiveRoute>>)],
+    ) -> Result<(), String> {
+        let wrapped: Vec<SlotEntry> = entries
+            .iter()
+            .map(|(id, handle)| SlotEntry {
                 id: id.clone(),
-                state: STATE_RECORDING.to_string(),
-                stop_notice: None,
+                handle: handle.clone(),
+                border_token: None,
+                region_recording: None,
+            })
+            .collect();
+        self.commit_route_slots_with_meta(&wrapped)
+    }
+
+    fn commit_route_slots_with_meta(&self, entries: &[SlotEntry]) -> Result<(), String> {
+        let mut routes = self.routes.lock().expect("路由表锁");
+        if entries.iter().any(|entry| routes.contains_key(&entry.id)) {
+            return Err(invalid("E_INTERNAL", "启动提交槽位冲突"));
+        }
+        for entry in entries {
+            routes.insert(
+                entry.id.clone(),
+                RouteSlot {
+                    handle: entry.handle.clone(),
+                    state: STATE_RECORDING.to_string(),
+                    revision: 1,
+                    final_path: None,
+                    stop_notice: None,
+                    border_token: entry.border_token,
+                    region_recording: entry.region_recording.clone(),
+                    capture_warning: None,
+                },
+            );
+        }
+        Ok(())
+    }
+
+    /// 按发布当刻的槽位状态发送事件，避免停止后补发旧 recording。
+    ///
+    /// `state_events` 覆盖“读槽 + 发送”：停止/收尾事件也必须走同一把锁，
+    /// 否则 A 读到 recording 后、发送前被 B 的 stopping 插队，仍会晚发旧状态。
+    fn publish_current_route_state(&self, id: &str) {
+        let _serial = self.state_events.lock().expect("状态事件锁");
+        let slot = self.routes.lock().expect("路由表锁").get(id).map(|slot| {
+            (
+                slot.state.clone(),
+                slot.revision,
+                slot.stop_notice.clone(),
+                slot.region_recording.clone(),
+                slot.capture_warning.clone(),
+            )
+        });
+        if let Some((state, revision, stop_notice, region_recording, capture_warning)) = slot {
+            #[cfg(test)]
+            let hook = self
+                .state_publish_hook
+                .lock()
+                .expect("状态发布钩子")
+                .clone();
+            #[cfg(test)]
+            if let Some(hook) = hook {
+                hook();
+            }
+            self.hub.publish_alert(EventOut::RouteState {
+                id: id.to_string(),
+                state,
+                revision,
+                stop_notice,
+                region_recording,
+                capture_warning,
             });
         }
-        spawn_monitor(app.clone(), ids, handle);
+    }
+
+    /// 只请求当前仍为 recording 的槽；重复调用不会重复计入同一槽。
+    fn stop_recording_slots(&self) -> Vec<String> {
+        let mut requested = Vec::new();
+        let mut handles = Vec::new();
+        let mut tokens = Vec::new();
+        {
+            let mut routes = self.routes.lock().expect("路由表锁");
+            for (id, slot) in routes.iter_mut() {
+                if slot.state != STATE_RECORDING {
+                    continue;
+                }
+                slot.state = STATE_STOPPING.to_string();
+                slot.revision += 1;
+                if let Some(token) = slot.border_token {
+                    tokens.push(token);
+                }
+                if let Some(handle) = &slot.handle {
+                    handles.push(Arc::clone(handle));
+                }
+                requested.push(id.clone());
+            }
+        }
+        if let Some(Ok(mgr)) = self.border_service.get() {
+            for token in tokens {
+                mgr.invalidate(token);
+            }
+        }
+        for handle in handles {
+            handle.request_stop();
+        }
+        requested
     }
 
     /// 当前快照（路由表按 id 字典序 + 最近恢复扫描）。
@@ -613,8 +1162,11 @@ impl CommandsState {
             .map(|(id, slot)| RouteStateOut {
                 id: id.clone(),
                 state: slot.state.clone(),
+                revision: slot.revision,
                 final_path: slot.final_path.clone(),
                 stop_notice: slot.stop_notice.clone(),
+                region_recording: slot.region_recording.clone(),
+                capture_warning: slot.capture_warning.clone(),
             })
             .collect();
         let recovery = self.recoveries.lock().expect("恢复缓存锁").clone();
@@ -626,6 +1178,431 @@ impl CommandsState {
     fn publish_snapshot(&self) {
         let _serial = self.snapshot_lock.lock().expect("快照串行锁");
         self.hub.update_state(self.build_snapshot());
+    }
+
+    /// 007：同步单路边框销毁结果（由 `on_capture_stopping` 或终态兜底调用）。
+    fn apply_border_disposal(
+        &self,
+        id: &str,
+        token: BorderToken,
+        mgr: &RegionBorderManager,
+        outcome: Result<DisposeOutcome, BorderError>,
+    ) {
+        let mut publish_state = false;
+        match outcome {
+            Ok(DisposeOutcome::Destroyed | DisposeOutcome::AlreadyDestroyed) => {
+                let mut routes = self.routes.lock().expect("路由表锁");
+                if let Some(slot) = routes.get_mut(id) {
+                    if let Some(rr) = slot.region_recording.as_mut() {
+                        if rr.border != "unavailable" && rr.border != "closed" {
+                            rr.border = "closed";
+                            slot.revision += 1;
+                            publish_state = !is_terminal(&slot.state);
+                        }
+                    }
+                }
+            }
+            Err(err) => {
+                let snap = mgr.snapshot();
+                let detail = snap
+                    .tokens
+                    .iter()
+                    .find(|t| t.token == token)
+                    .and_then(|t| t.cleanup_failure.as_ref().or(t.original_cause.as_ref()))
+                    .map(|s| redact_error_text(s))
+                    .unwrap_or_else(|| border_error_message(&err));
+                self.set_cleanup_unknown(detail.clone());
+                let mut routes = self.routes.lock().expect("路由表锁");
+                if let Some(slot) = routes.get_mut(id) {
+                    if let Some(rr) = slot.region_recording.as_mut() {
+                        let changed = rr.border != "unavailable" || rr.border_error.is_none();
+                        rr.border = "unavailable";
+                        if rr.border_error.is_none() {
+                            rr.border_error = Some(DiagOut {
+                                code: "E_REGION_BORDER_CLEANUP_UNKNOWN".to_string(),
+                                message: format!("范围边框清理未确认，请检查成品：{detail}"),
+                            });
+                        }
+                        if changed {
+                            slot.revision += 1;
+                            publish_state = !is_terminal(&slot.state);
+                        }
+                    }
+                }
+            }
+        }
+        if publish_state {
+            self.publish_snapshot();
+            self.publish_current_route_state(id);
+        }
+    }
+
+    /// 007：终态前兜底同步尚未落盘的边框状态，避免立即终态丢诊断。
+    fn sync_border_before_terminal(&self, ids: &[String]) {
+        let Some(Ok(mgr)) = self.border_service.get() else {
+            return;
+        };
+        let pending: Vec<(String, BorderToken)> = {
+            let routes = self.routes.lock().expect("路由表锁");
+            ids.iter()
+                .filter_map(|id| {
+                    let slot = routes.get(id)?;
+                    let token = slot.border_token?;
+                    let rr = slot.region_recording.as_ref()?;
+                    (rr.border == "shown").then(|| (id.clone(), token))
+                })
+                .collect()
+        };
+        for (id, token) in pending {
+            let outcome = if mgr.status(token) == BorderStatus::Destroyed {
+                Ok(DisposeOutcome::Destroyed)
+            } else {
+                mgr.dispose(token)
+            };
+            self.apply_border_disposal(&id, token, mgr, outcome);
+        }
+    }
+
+    /// 007：运行中边框故障分发（仅停归属路；同进程其他活动视频路写 `capture_warning`）。
+    fn handle_border_fault(&self, mgr: &RegionBorderManager, fault: BorderFault) {
+        let snap = mgr.snapshot();
+        let token_snap = snap.tokens.iter().find(|t| t.token == fault.token);
+        let cause = token_snap
+            .and_then(|t| t.original_cause.as_ref())
+            .map(|s| redact_error_text(s))
+            .unwrap_or_else(|| health_aspect_text(fault.aspect).to_string());
+        let cleanup_fail = token_snap
+            .and_then(|t| t.cleanup_failure.as_ref())
+            .map(|s| redact_error_text(s));
+        if snap.dead || cleanup_fail.is_some() {
+            self.set_cleanup_unknown(
+                cleanup_fail.unwrap_or_else(|| format!("边框服务异常：{cause}")),
+            );
+        }
+        let border_diag = DiagOut {
+            code: "E_REGION_BORDER_LOST".to_string(),
+            message: format!("录制范围边框异常关闭，请检查成品：{cause}"),
+        };
+        let warn_diag = DiagOut {
+            code: "E_REGION_BORDER_LOST".to_string(),
+            message: "同期区域录制边框异常，本路成品可能受影响，请检查成品".to_string(),
+        };
+
+        let mut owner_id: Option<String> = None;
+        let mut owner_handle: Option<Arc<ActiveRoute>> = None;
+        let mut owner_publish = false;
+        let mut warnings: Vec<EventOut> = Vec::new();
+        {
+            let mut routes = self.routes.lock().expect("路由表锁");
+            for (id, slot) in routes.iter_mut() {
+                if slot.border_token == Some(fault.token) {
+                    owner_id = Some(id.clone());
+                    owner_handle = slot.handle.clone();
+                    if let Some(rr) = slot.region_recording.as_mut() {
+                        let changed = rr.border != "unavailable" || rr.border_error.is_none();
+                        rr.border = "unavailable";
+                        if rr.border_error.is_none() {
+                            rr.border_error = Some(border_diag.clone());
+                        }
+                        if changed {
+                            slot.revision += 1;
+                            owner_publish = !is_terminal(&slot.state);
+                        }
+                    }
+                    continue;
+                }
+                let is_active_video = !is_terminal(&slot.state)
+                    && slot
+                        .handle
+                        .as_ref()
+                        .map(|h| !h.is_audio_only())
+                        .unwrap_or(true);
+                if is_active_video && slot.capture_warning.is_none() {
+                    slot.capture_warning = Some(warn_diag.clone());
+                    slot.revision += 1;
+                    warnings.push(EventOut::CaptureWarning {
+                        id: id.clone(),
+                        state: slot.state.clone(),
+                        revision: slot.revision,
+                        stop_notice: slot.stop_notice.clone(),
+                        region_recording: slot.region_recording.clone(),
+                        capture_warning: warn_diag.clone(),
+                    });
+                }
+            }
+        }
+
+        if let Some(handle) = owner_handle {
+            handle.request_stop_with_notice(StopNotice {
+                code: "E_REGION_BORDER_LOST".to_string(),
+                endpoint: None,
+                detail: border_diag.message,
+            });
+        }
+        if owner_publish || !warnings.is_empty() {
+            self.publish_snapshot();
+        }
+        if let (true, Some(id)) = (owner_publish, owner_id.as_deref()) {
+            self.publish_current_route_state(id);
+        }
+        if !warnings.is_empty() {
+            let _serial = self.state_events.lock().expect("状态事件锁");
+            for event in warnings {
+                self.hub.publish_alert(event);
+            }
+        }
+    }
+
+    /// 007：视频启动统一回滚（先撤边框，再中止已启动视频句柄；任一失败置 `cleanup_unknown`）。
+    fn rollback_video_start(
+        &self,
+        mgr: &RegionBorderManager,
+        tokens: &[BorderToken],
+        handles: Vec<ActiveRoute>,
+        backend: &dyn PipelineBackend,
+    ) {
+        for &token in tokens {
+            mgr.invalidate(token);
+        }
+        for &token in tokens {
+            if let Err(e) = mgr.dispose(token) {
+                self.set_cleanup_unknown(border_error_message(&e));
+            }
+        }
+        if !handles.is_empty() {
+            if let Err(e) = backend.abort_video(handles) {
+                self.set_cleanup_unknown(redact_error_text(&e.to_string()));
+            }
+        }
+    }
+
+    /// 007：视频批量启动核心流程（命令层与单元测试共用）。
+    fn start_video_with(
+        self: &Arc<Self>,
+        routes: Vec<RouteConfigIn>,
+        settings: &Settings,
+        backend: &dyn PipelineBackend,
+    ) -> Result<(Vec<String>, Vec<Arc<ActiveRoute>>), String> {
+        let cfgs = plan_routes(routes.clone())?;
+        let guard = self.acquire_in_flight()?;
+        self.check_cleanup_unknown()?;
+        let mgr = self.border_manager()?;
+        mgr.preflight().map_err(|e| border_error_message(&e))?;
+
+        let mut prepared_tokens: Vec<BorderToken> = Vec::new();
+        let mut route_tokens: Vec<Option<BorderToken>> = Vec::with_capacity(routes.len());
+        let mut region_metas: Vec<Option<RegionRecordingOut>> = Vec::with_capacity(routes.len());
+        for route_cfg in &routes {
+            if let TargetIn::Region { rect, .. } = &route_cfg.target {
+                let opts = route_cfg.region_options.unwrap_or(RegionOptionsIn {
+                    quality: RegionQualityIn::Hd,
+                    show_border: false,
+                });
+                let meta = RegionRecordingOut {
+                    rect: RegionRectOut {
+                        x: rect.x,
+                        y: rect.y,
+                        w: rect.w,
+                        h: rect.h,
+                    },
+                    quality: opts.quality,
+                    fps: route_cfg.video.fps,
+                    cursor: route_cfg.video.cursor,
+                    border: if opts.show_border { "shown" } else { "off" },
+                    border_error: None,
+                };
+                if opts.show_border {
+                    let token = mgr.new_token();
+                    let phys = PhysicalRect {
+                        x: rect.x,
+                        y: rect.y,
+                        width: rect.w as i32,
+                        height: rect.h as i32,
+                    };
+                    if let Err(e) = mgr.prepare(token, phys) {
+                        self.rollback_video_start(&mgr, &prepared_tokens, Vec::new(), backend);
+                        return Err(border_error_message(&e));
+                    }
+                    prepared_tokens.push(token);
+                    route_tokens.push(Some(token));
+                } else {
+                    route_tokens.push(None);
+                }
+                region_metas.push(Some(meta));
+            } else {
+                route_tokens.push(None);
+                region_metas.push(None);
+            }
+        }
+
+        if guard.is_cancelled() {
+            self.rollback_video_start(&mgr, &prepared_tokens, Vec::new(), backend);
+            return Err(invalid("E_START_CANCELLED", "启动已取消"));
+        }
+
+        let handles = match backend.start_video(cfgs, settings) {
+            Ok(handles) => handles,
+            Err(e) => {
+                if matches!(e, RouteError::FinalizeFailed { .. }) {
+                    self.set_cleanup_unknown(redact_error_text(&e.to_string()));
+                }
+                self.rollback_video_start(&mgr, &prepared_tokens, Vec::new(), backend);
+                return Err(redact_error_text(&e.to_string()));
+            }
+        };
+
+        let ids = self.alloc_ids(handles.len());
+        for (i, handle) in handles.iter().enumerate() {
+            let route_id = ids[i].clone();
+            let hook: Box<dyn FnOnce() + Send + 'static> = if let Some(token) = route_tokens[i] {
+                let weak = Arc::downgrade(self);
+                let mgr_ref = Arc::clone(&mgr);
+                Box::new(move || {
+                    mgr_ref.invalidate(token);
+                    let res = mgr_ref.dispose(token);
+                    if let Some(st) = weak.upgrade() {
+                        st.apply_border_disposal(&route_id, token, &mgr_ref, res);
+                    }
+                })
+            } else {
+                Box::new(|| {})
+            };
+            if !backend.attach_stopping(handle, hook) {
+                self.rollback_video_start(&mgr, &prepared_tokens, handles, backend);
+                return Err(invalid("E_START_FAILED", "录制在启动提交前已进入停止"));
+            }
+        }
+
+        for &token in &prepared_tokens {
+            if guard.is_cancelled() {
+                self.rollback_video_start(&mgr, &prepared_tokens, handles, backend);
+                return Err(invalid("E_START_CANCELLED", "启动已取消"));
+            }
+            if let Err(e) = mgr.show(token) {
+                self.rollback_video_start(&mgr, &prepared_tokens, handles, backend);
+                return Err(border_error_message(&e));
+            }
+        }
+
+        if guard.is_cancelled() {
+            self.rollback_video_start(&mgr, &prepared_tokens, handles, backend);
+            return Err(invalid("E_START_CANCELLED", "启动已取消"));
+        }
+
+        let entries: Vec<SlotEntry> = ids
+            .iter()
+            .zip(handles)
+            .enumerate()
+            .map(|(i, (id, handle))| SlotEntry {
+                id: id.clone(),
+                handle: Some(Arc::new(handle)),
+                border_token: route_tokens[i],
+                region_recording: region_metas[i].clone(),
+            })
+            .collect();
+
+        let commit_res = mgr.commit_if_shown(&prepared_tokens, || {
+            self.commit_route_slots_with_meta(&entries)
+        });
+        match commit_res {
+            Ok(Ok(())) => {}
+            Ok(Err(err)) => {
+                let handles = unwrap_slot_handles(entries);
+                self.rollback_video_start(&mgr, &prepared_tokens, handles, backend);
+                return Err(err);
+            }
+            Err(err) => {
+                let handles = unwrap_slot_handles(entries);
+                self.rollback_video_start(&mgr, &prepared_tokens, handles, backend);
+                return Err(border_error_message(&err));
+            }
+        }
+
+        let committed_handles: Vec<Arc<ActiveRoute>> =
+            entries.into_iter().filter_map(|e| e.handle).collect();
+        self.publish_snapshot();
+        for id in &ids {
+            self.publish_current_route_state(id);
+        }
+        self.remember_routes(routes);
+        Ok((ids, committed_handles))
+    }
+
+    /// 007（AC-6）：纯音频启动核心流程（命令层与单元测试共用）。
+    fn start_audio_with(
+        self: &Arc<Self>,
+        sources: Vec<AudioSourceIn>,
+        output_dir: String,
+        settings: &Settings,
+        backend: &dyn PipelineBackend,
+    ) -> Result<(Vec<String>, Arc<ActiveRoute>), String> {
+        let specs = plan_audio_only(sources)?;
+        let count = specs.len();
+        let guard = self.acquire_in_flight()?;
+        self.check_cleanup_unknown()?;
+        let mgr = self.border_manager()?;
+        mgr.preflight().map_err(|e| border_error_message(&e))?;
+
+        if guard.is_cancelled() {
+            return Err(invalid("E_START_CANCELLED", "启动已取消"));
+        }
+
+        let handle = match backend.start_audio(
+            AudioOnlyConfig {
+                sources: specs,
+                output_dir: PathBuf::from(output_dir),
+            },
+            settings,
+        ) {
+            Ok(handle) => handle,
+            Err(e) => {
+                // AC-6：实际调用纯音频启动 API 后任意 Err 一律保守登记清理未知。
+                let msg = redact_error_text(&e.to_string());
+                self.set_cleanup_unknown(msg.clone());
+                return Err(msg);
+            }
+        };
+
+        if guard.is_cancelled() {
+            let _ = backend.stop_and_wait_audio(&handle, Duration::from_secs(2));
+            let msg =
+                "纯音频启动在提交前已取消，清理状态未知，请退出重开并检查保留文件".to_string();
+            self.set_cleanup_unknown(msg.clone());
+            return Err(invalid("E_CLEANUP_UNKNOWN", msg));
+        }
+
+        let ids = self.alloc_ids(count);
+        let shared = Arc::new(handle);
+        let entries: Vec<SlotEntry> = ids
+            .iter()
+            .map(|id| SlotEntry {
+                id: id.clone(),
+                handle: Some(Arc::clone(&shared)),
+                border_token: None,
+                region_recording: None,
+            })
+            .collect();
+
+        match mgr.commit_if_shown(&[], || self.commit_route_slots_with_meta(&entries)) {
+            Ok(Ok(())) => {}
+            Ok(Err(err)) => {
+                let _ = backend.stop_and_wait_audio(&shared, Duration::from_secs(2));
+                self.set_cleanup_unknown(err.clone());
+                return Err(err);
+            }
+            Err(err) => {
+                let _ = backend.stop_and_wait_audio(&shared, Duration::from_secs(2));
+                let msg = border_error_message(&err);
+                self.set_cleanup_unknown(msg.clone());
+                return Err(msg);
+            }
+        }
+
+        self.publish_snapshot();
+        for id in &ids {
+            self.publish_current_route_state(id);
+        }
+        Ok((ids, shared))
     }
 
     /// 收尾成功：更新终态 → 快照 → `route_finalized`（每 id 一条，顺序同 ids）。
@@ -649,20 +1626,30 @@ impl CommandsState {
                         .unwrap_or_default(),
                 };
                 if let Some(slot) = routes.get_mut(id) {
+                    if is_terminal(&slot.state) {
+                        continue;
+                    }
                     slot.state = STATE_FINALIZED.to_string();
+                    slot.revision += 1;
                     slot.final_path = Some(path.clone());
-                    slot.stop_notice = notice.clone();
+                    if slot.stop_notice.is_none() {
+                        slot.stop_notice = notice.clone();
+                    }
+                    events.push(EventOut::RouteFinalized {
+                        id: id.clone(),
+                        path,
+                        revision: slot.revision,
+                        stop_notice: slot.stop_notice.clone(),
+                        region_recording: slot.region_recording.clone(),
+                        capture_warning: slot.capture_warning.clone(),
+                    });
                 }
-                events.push((id.clone(), path));
             }
         }
         self.publish_snapshot();
-        for (id, path) in events {
-            self.hub.publish_alert(EventOut::RouteFinalized {
-                id,
-                path,
-                stop_notice: notice.clone(),
-            });
+        let _serial = self.state_events.lock().expect("状态事件锁");
+        for event in events {
+            self.hub.publish_alert(event);
         }
     }
 
@@ -670,24 +1657,36 @@ impl CommandsState {
     fn mark_failed(&self, ids: &[String], error: &RouteError, notice: Option<StopNoticeOut>) {
         let code = route_error_code(error).to_string();
         let message = route_error_message(error);
+        let mut events = Vec::with_capacity(ids.len());
         {
             let mut routes = self.routes.lock().expect("路由表锁");
             for id in ids {
                 if let Some(slot) = routes.get_mut(id) {
+                    if is_terminal(&slot.state) {
+                        continue;
+                    }
                     slot.state = STATE_FAILED.to_string();
-                    slot.stop_notice = notice.clone();
+                    slot.revision += 1;
+                    if slot.stop_notice.is_none() {
+                        slot.stop_notice = notice.clone();
+                    }
+                    events.push(EventOut::RouteError {
+                        id: id.clone(),
+                        code: code.clone(),
+                        message: message.clone(),
+                        severity: SEVERITY_ERROR.to_string(),
+                        revision: slot.revision,
+                        stop_notice: slot.stop_notice.clone(),
+                        region_recording: slot.region_recording.clone(),
+                        capture_warning: slot.capture_warning.clone(),
+                    });
                 }
             }
         }
         self.publish_snapshot();
-        for id in ids {
-            self.hub.publish_alert(EventOut::RouteError {
-                id: id.clone(),
-                code: code.clone(),
-                message: message.clone(),
-                severity: SEVERITY_ERROR.to_string(),
-                stop_notice: notice.clone(),
-            });
+        let _serial = self.state_events.lock().expect("状态事件锁");
+        for event in events {
+            self.hub.publish_alert(event);
         }
     }
 
@@ -737,6 +1736,60 @@ fn is_raw_wasapi_device_id(id: &str) -> bool {
     id.starts_with("{0.0.") && id.contains("}.{") && id.ends_with('}')
 }
 
+/// 007：唯一范围边框故障监听线程；随 manager 关闭或 CommandsState 释放自动退出。
+fn spawn_border_fault_loop(
+    weak_state: Weak<CommandsState>,
+    mgr: Arc<RegionBorderManager>,
+    rx: std::sync::mpsc::Receiver<BorderFault>,
+) {
+    let _ = std::thread::Builder::new()
+        .name("sr-border-faults".to_string())
+        .spawn(move || {
+            while let Ok(fault) = rx.recv() {
+                let Some(state) = weak_state.upgrade() else {
+                    return;
+                };
+                state.handle_border_fault(&mgr, fault);
+            }
+        });
+}
+
+fn unwrap_slot_handles(entries: Vec<SlotEntry>) -> Vec<ActiveRoute> {
+    let mut handles = Vec::with_capacity(entries.len());
+    for entry in entries {
+        let Some(handle) = entry.handle else {
+            continue;
+        };
+        match Arc::try_unwrap(handle) {
+            Ok(active) => handles.push(active),
+            Err(_) => unreachable!("提交失败时槽句柄不得被其他线程共享"),
+        }
+    }
+    handles
+}
+
+fn border_error_message(err: &BorderError) -> String {
+    let (code, detail) = match err {
+        BorderError::Unavailable(msg) => ("E_REGION_BORDER_UNAVAILABLE", msg.as_str()),
+        BorderError::ConfirmTimeout(_) => ("E_REGION_BORDER_UNAVAILABLE", "边框确认超时"),
+        BorderError::CleanupPending(_) => ("E_CLEANUP_UNKNOWN", "边框存在未确认清理"),
+        BorderError::Fault(msg) => ("E_REGION_BORDER_UNAVAILABLE", msg.as_str()),
+        BorderError::InvalidToken(_) => ("E_REGION_BORDER_UNAVAILABLE", "边框令牌已失效"),
+    };
+    invalid(code, redact_error_text(detail))
+}
+
+fn health_aspect_text(aspect: HealthAspect) -> &'static str {
+    match aspect {
+        HealthAspect::DwmDisabled => "桌面窗口管理器(DWM)不可用",
+        HealthAspect::StylesMismatch => "边框窗口样式异常",
+        HealthAspect::GeometryMismatch => "边框几何位置偏移",
+        HealthAspect::AffinityMismatch => "捕获排除属性失效",
+        HealthAspect::WindowGone => "边框窗口意外关闭",
+        HealthAspect::ProbeError => "边框健康探测失败",
+    }
+}
+
 /// 收尾监视线程：等待该 handle 的最终结果 → 事件；发送端失败不影响录制（REQ-31）。
 fn spawn_monitor(app: AppHandle, ids: Vec<String>, handle: Arc<ActiveRoute>) {
     let label = ids.first().cloned().unwrap_or_default();
@@ -748,16 +1801,18 @@ fn spawn_monitor(app: AppHandle, ids: Vec<String>, handle: Arc<ActiveRoute>) {
             match handle.wait(Duration::from_secs(3600)) {
                 Err(RouteError::WaitTimeout) => continue,
                 Ok(outcome) => {
-                    let Some(state) = app.try_state::<CommandsState>() else {
+                    let Some(state) = app.try_state::<Arc<CommandsState>>() else {
                         return;
                     };
+                    state.sync_border_before_terminal(&thread_ids);
                     state.mark_finalized(&thread_ids, &outcome);
                     return;
                 }
                 Err(error) => {
-                    let Some(state) = app.try_state::<CommandsState>() else {
+                    let Some(state) = app.try_state::<Arc<CommandsState>>() else {
                         return;
                     };
+                    state.sync_border_before_terminal(&thread_ids);
                     // M16/REQ-12：失败分支仍携带 stop_notice（端点失效 → E_TARGET_LOST）。
                     state.mark_failed(&thread_ids, &error, handle.stop_notice());
                     return;
@@ -771,6 +1826,110 @@ fn spawn_monitor(app: AppHandle, ids: Vec<String>, handle: Arc<ActiveRoute>) {
 }
 
 // ─────────────────────────── 命令 ───────────────────────────
+
+/// 009A AC-3：无状态只读尺寸计划（不启动捕获、不生成文件、不保存服务端票据）。
+#[tauri::command]
+pub async fn plan_video_sizes(
+    targets: Vec<TargetIn>,
+    resolution_cap: ResolutionCapIn,
+) -> Result<Vec<PlannedSizeOut>, String> {
+    blocking(move || {
+        let monitors = monitors::list_monitors().unwrap_or_default();
+        Ok(plan_video_sizes_with(
+            &targets,
+            resolution_cap.into(),
+            &monitors,
+            query_window_tentative_size,
+        ))
+    })
+    .await
+}
+
+fn query_window_tentative_size(hwnd: u64) -> Option<(u32, u32)> {
+    use windows::Win32::Foundation::{HWND, RECT};
+    use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS};
+    use windows::Win32::UI::WindowsAndMessaging::{GetClientRect, IsWindow};
+
+    if hwnd == 0 {
+        return None;
+    }
+    let h = HWND(hwnd as usize as *mut core::ffi::c_void);
+    unsafe {
+        if !IsWindow(Some(h)).as_bool() {
+            return None;
+        }
+        let mut rect = RECT::default();
+        let ok = DwmGetWindowAttribute(
+            h,
+            DWMWA_EXTENDED_FRAME_BOUNDS,
+            &mut rect as *mut RECT as *mut core::ffi::c_void,
+            std::mem::size_of::<RECT>() as u32,
+        )
+        .is_ok()
+            || GetClientRect(h, &mut rect).is_ok();
+        if !ok {
+            return None;
+        }
+        let w = (rect.right - rect.left).max(0) as u32;
+        let h = (rect.bottom - rect.top).max(0) as u32;
+        (w > 0 && h > 0).then_some((w, h))
+    }
+}
+
+fn plan_video_sizes_with(
+    targets: &[TargetIn],
+    cap: route::ResolutionCap,
+    monitors: &[monitors::MonitorEntry],
+    window_size: impl Fn(u64) -> Option<(u32, u32)>,
+) -> Vec<PlannedSizeOut> {
+    targets
+        .iter()
+        .map(|target| {
+            let (src, min_axis, missing_reason) = match target {
+                TargetIn::Window { hwnd } => (
+                    window_size(*hwnd),
+                    route::VIDEO_MIN_AXIS,
+                    "无法读取窗口尺寸（窗口可能已最小化或关闭）",
+                ),
+                TargetIn::Monitor { index } => (
+                    monitors
+                        .iter()
+                        .find(|m| m.index == *index)
+                        .map(|m| (m.width_px, m.height_px)),
+                    route::VIDEO_MIN_AXIS,
+                    "未找到对应显示器",
+                ),
+                TargetIn::Region { rect, .. } => (
+                    (rect.w > 0 && rect.h > 0).then_some((rect.w, rect.h)),
+                    route::REGION_MIN_AXIS,
+                    "区域尺寸无效",
+                ),
+            };
+            let Some((sw, sh)) = src else {
+                return PlannedSizeOut {
+                    status: "unavailable",
+                    source: None,
+                    output: None,
+                    reason: Some(missing_reason.to_string()),
+                };
+            };
+            match route::compute_output_size(sw, sh, cap, min_axis) {
+                Ok((ow, oh)) => PlannedSizeOut {
+                    status: "ok",
+                    source: Some(SizeInOut { w: sw, h: sh }),
+                    output: Some(SizeInOut { w: ow, h: oh }),
+                    reason: None,
+                },
+                Err(e) => PlannedSizeOut {
+                    status: "unsupported",
+                    source: Some(SizeInOut { w: sw, h: sh }),
+                    output: None,
+                    reason: Some(e.to_string()),
+                },
+            }
+        })
+        .collect()
+}
 
 /// §3.3：`probe_capabilities()`——分层探测（REQ-28）。
 #[tauri::command]
@@ -926,29 +2085,12 @@ pub(crate) fn start_routes_impl(
     app: AppHandle,
     routes: Vec<RouteConfigIn>,
 ) -> Result<StartRoutesOut, String> {
-    let cfgs = plan_routes(routes.clone())?;
-    // P2：设置中的编码器经命令 DTO → 管线（Auto=探测；显式名须实际初始化成功）。
-    // M14：设置 keep_segments 原样透传（默认 false = 成功后自动清理原段）。
-    // M15/REQ-1/8：启动读取一次设置快照，输出率随 start_routes 入口传入管线；
-    // 在录路由不随保存变更（托盘「开始」同样在调用时取新快照）。
     let settings = current_settings(&app);
-    let encoder = encoder_override(&settings);
-    let handles = route::start_routes_with_options_rate_container_and_privacy(
-        cfgs,
-        encoder,
-        settings.keep_segments,
-        settings.audio_sample_rate,
-        settings.output_container,
-        settings.include_window_title_in_filename,
-    )
-    // M19c REQ-3：启动失败（E_START_FAILED 等可能内嵌输出目录原始路径）在边界脱敏。
-    .map_err(|e| redact_error_text(&e.to_string()))?;
-    let state = app.state::<CommandsState>();
-    let ids = state.alloc_ids(handles.len());
+    let state = Arc::clone(&app.state::<Arc<CommandsState>>());
+    let (ids, handles) = state.start_video_with(routes, &settings, &RealPipeline)?;
     for (id, handle) in ids.iter().zip(handles) {
-        state.launch_group(&app, vec![id.clone()], Arc::new(ActiveRoute::Video(handle)));
+        spawn_monitor(app.clone(), vec![id.clone()], handle);
     }
-    state.remember_routes(routes); // 托盘「开始」= 重放最近一次成功配置
     Ok(StartRoutesOut { route_ids: ids })
 }
 
@@ -964,25 +2106,11 @@ pub async fn start_audio_only(
     output_dir: Option<String>,
 ) -> Result<StartRoutesOut, String> {
     blocking(move || {
-        let specs = plan_audio_only(sources)?;
-        let count = specs.len();
-        // M15/REQ-1/3：一次设置快照决定 WAV 输出率；在录路由不随保存变更。
         let settings = current_settings(&app);
         let dir = resolve_output_dir(&app, output_dir);
-        // M14b：纯录音成功收尾按设置清理/保留会话目录（默认 false = 自动清理）。
-        let handle = route::start_audio_only_with_options_and_rate(
-            AudioOnlyConfig {
-                sources: specs,
-                output_dir: PathBuf::from(dir),
-            },
-            settings.keep_segments,
-            settings.audio_sample_rate,
-        )
-        // M19c REQ-3：启动失败（可能内嵌输出目录原始路径）在边界脱敏。
-        .map_err(|e| redact_error_text(&e.to_string()))?;
-        let state = app.state::<CommandsState>();
-        let ids = state.alloc_ids(count);
-        state.launch_group(&app, ids.clone(), Arc::new(ActiveRoute::AudioOnly(handle)));
+        let state = Arc::clone(&app.state::<Arc<CommandsState>>());
+        let (ids, handle) = state.start_audio_with(sources, dir, &settings, &RealPipeline)?;
+        spawn_monitor(app.clone(), ids.clone(), handle);
         Ok(StartRoutesOut { route_ids: ids })
     })
     .await
@@ -994,8 +2122,9 @@ pub async fn start_audio_only(
 /// id 同样进入 `stopping`（避免 UI 出现「已停止 / 仍在录制」的矛盾状态）。
 #[tauri::command]
 pub fn stop_route(app: AppHandle, route_id: String) -> Result<StopRouteOut, String> {
-    let state = app.state::<CommandsState>();
+    let state = app.state::<Arc<CommandsState>>();
     let mut affected = Vec::new();
+    let mut tokens = Vec::new();
     let handle = {
         let mut routes = state.routes.lock().expect("路由表锁");
         let slot = routes
@@ -1022,19 +2151,24 @@ pub fn stop_route(app: AppHandle, route_id: String) -> Result<StopRouteOut, Stri
                 && slot.state != STATE_STOPPING
             {
                 slot.state = STATE_STOPPING.to_string();
+                slot.revision += 1;
+                if let Some(token) = slot.border_token {
+                    tokens.push(token);
+                }
                 affected.push(id.clone());
             }
         }
         handle
     };
+    if let Some(Ok(mgr)) = state.border_service.get() {
+        for token in tokens {
+            mgr.invalidate(token);
+        }
+    }
     handle.request_stop();
     state.publish_snapshot();
     for id in &affected {
-        state.hub.publish_alert(EventOut::RouteState {
-            id: id.clone(),
-            state: STATE_STOPPING.to_string(),
-            stop_notice: None,
-        });
+        state.publish_current_route_state(id);
     }
     Ok(StopRouteOut {
         route_id,
@@ -1050,35 +2184,21 @@ pub fn stop_all(app: AppHandle) -> Result<StopAllOut, String> {
 
 /// `stop_all` 的同步实现（命令层与托盘「停止」共用；P2）。
 pub(crate) fn stop_all_impl(app: &AppHandle) -> Result<StopAllOut, String> {
-    let state = app.state::<CommandsState>();
-    let mut requested = Vec::new();
-    {
-        let mut routes = state.routes.lock().expect("路由表锁");
-        for (id, slot) in routes.iter_mut() {
-            if is_terminal(&slot.state) || slot.state == STATE_STOPPING {
-                continue;
-            }
-            slot.state = STATE_STOPPING.to_string();
-            if let Some(handle) = &slot.handle {
-                handle.request_stop();
-            }
-            requested.push(id.clone());
-        }
+    let state = app.state::<Arc<CommandsState>>();
+    if let Some(flag) = state.in_flight.lock().expect("启动互斥锁").as_ref() {
+        flag.store(true, Ordering::Release);
     }
+    let requested = state.stop_recording_slots();
     state.publish_snapshot();
     for id in &requested {
-        state.hub.publish_alert(EventOut::RouteState {
-            id: id.clone(),
-            state: STATE_STOPPING.to_string(),
-            stop_notice: None,
-        });
+        state.publish_current_route_state(id);
     }
     Ok(StopAllOut { requested })
 }
 
 /// 托盘「开始」（P2）：重放最近一次成功配置；无配置 → 明确错误文本（由托盘提示）。
 pub(crate) fn start_from_tray(app: &AppHandle) -> Result<StartRoutesOut, String> {
-    let state = app.state::<CommandsState>();
+    let state = app.state::<Arc<CommandsState>>();
     if state.has_active_routes() {
         return Err(invalid("E_ALREADY_RECORDING", "已有录制进行中；请先停止"));
     }
@@ -1156,7 +2276,7 @@ pub async fn recover_sessions(app: AppHandle) -> Result<RecoverSessionsOut, Stri
             .into_iter()
             .map(session_view)
             .collect();
-        let state = app.state::<CommandsState>();
+        let state = app.state::<Arc<CommandsState>>();
         let previous: Vec<String> = state
             .recoveries
             .lock()
@@ -1197,7 +2317,8 @@ pub async fn finalize_session(
             snap.include_window_title_in_filename,
         )
         .map_err(|e| recovery_error_string(&e))?;
-        app.state::<CommandsState>().remove_recovery(&session_id);
+        app.state::<Arc<CommandsState>>()
+            .remove_recovery(&session_id);
         Ok(FinalizeSessionOut {
             finals: outcome
                 .route_finals
@@ -1226,7 +2347,8 @@ pub async fn discard_session(
     blocking(move || {
         let dir = session_dir_for(&app, &session_id)?;
         recovery::discard_session(&dir).map_err(|e| recovery_error_string(&e))?;
-        app.state::<CommandsState>().remove_recovery(&session_id);
+        app.state::<Arc<CommandsState>>()
+            .remove_recovery(&session_id);
         Ok(DiscardSessionOut {
             session_id,
             discarded: true,
@@ -1245,7 +2367,7 @@ pub fn subscribe(app: AppHandle, channel: Channel<EventOut>) -> StateSnapshot {
         snapshot,
         alerts,
         levels,
-    } = app.state::<CommandsState>().hub.subscribe();
+    } = app.state::<Arc<CommandsState>>().hub.subscribe();
     if let Err(e) = spawn_forwarder(channel, alerts, levels) {
         eprintln!("[commands] Channel 转发线程启动失败：{e}");
     }
@@ -1369,12 +2491,6 @@ fn plan_routes(routes: Vec<RouteConfigIn>) -> Result<Vec<MultiRouteConfig>, Stri
 
 /// 单路配置映射（`isolated` 不得含系统音源：REQ-17 隔离=目标应用轨[+麦克风]）。
 fn to_multi_route(cfg: RouteConfigIn) -> Result<MultiRouteConfig, String> {
-    if cfg.video.canvas_w == 0 || cfg.video.canvas_h == 0 {
-        return Err(invalid(
-            "E_INVALID_CONFIG",
-            "video.canvas_w/canvas_h 必须 > 0",
-        ));
-    }
     if cfg.video.fps == 0 {
         return Err(invalid("E_INVALID_CONFIG", "video.fps 必须 > 0"));
     }
@@ -1397,6 +2513,14 @@ fn to_multi_route(cfg: RouteConfigIn) -> Result<MultiRouteConfig, String> {
     // （隔离模式 = 仅所选应用，不隐式加入设备混音）；窗口/纯录音拒绝不变。
     let is_region = matches!(cfg.target, TargetIn::Region { .. });
     let is_monitor = matches!(cfg.target, TargetIn::Monitor { .. });
+    // 007/REQ-8：region_options 仅适用于区域目标——窗口/显示器携带非 null 选项在
+    // planner 拒绝（启动前 E_INVALID_CONFIG），不静默忽略。
+    if !is_region && cfg.region_options.is_some() {
+        return Err(invalid(
+            "E_INVALID_CONFIG",
+            "region_options 仅适用于 region 目标（窗口/显示器画质恒为 hd，不接受区域选项）",
+        ));
+    }
     let endpoint_allowed = is_monitor || (is_region && cfg.audio.mode == AudioMode::AllTracks);
     if !endpoint_allowed
         && cfg
@@ -1441,13 +2565,25 @@ fn to_multi_route(cfg: RouteConfigIn) -> Result<MultiRouteConfig, String> {
             },
         ));
     }
+    // 007/REQ-1/8：每路请求档位——区域用 region_options（缺省/None → hd）；
+    // 窗口/显示器恒 hd（12M 现状；核心层 effective_video_quality 二次钉住）。cursor
+    // 是唯一光标开关，不受区域选项影响（REQ-3）。
+    let region_quality = match (&cfg.target, cfg.region_options) {
+        (TargetIn::Region { .. }, Some(opts)) => match opts.quality {
+            RegionQualityIn::Hd => route::VideoQuality::Hd,
+            RegionQualityIn::Standard => route::VideoQuality::Standard,
+            RegionQualityIn::High => route::VideoQuality::High,
+        },
+        _ => route::VideoQuality::Hd,
+    };
     Ok(MultiRouteConfig {
         target: route_target(&cfg.target)?,
         video: route::VideoCfg {
-            canvas_w: cfg.video.canvas_w,
-            canvas_h: cfg.video.canvas_h,
+            resolution_cap: cfg.video.resolution_cap.into(),
+            expected_source: cfg.video.expected_source.map(|s| (s.w, s.h)),
             fps: cfg.video.fps,
             cursor: cfg.video.cursor,
+            quality: region_quality,
         },
         audio: cfg.audio.sources.iter().map(audio_source).collect(),
         output_dir: PathBuf::from(cfg.output_dir),
@@ -1567,6 +2703,8 @@ fn route_error_code(error: &RouteError) -> &'static str {
     match error {
         RouteError::EncoderUnavailable => "E_ENCODER_UNAVAILABLE",
         RouteError::RegionSizeUnsupported { .. } => "E_ENCODER_UNAVAILABLE",
+        RouteError::SourceSizeMismatch { .. } => "E_SOURCE_SIZE_MISMATCH",
+        RouteError::AspectUnsupported { .. } => "E_ASPECT_UNSUPPORTED",
         RouteError::ConsentDenied => "E_CONSENT_DENIED",
         RouteError::SidecarExit { .. } => "E_SIDECAR_EXIT",
         RouteError::WaitTimeout => "E_WAIT_TIMEOUT",
@@ -1574,6 +2712,7 @@ fn route_error_code(error: &RouteError) -> &'static str {
         RouteError::TargetInvalid { .. } => "E_TARGET_LOST",
         RouteError::CaptureFailed { .. } => "E_CAPTURE_FAILED",
         RouteError::StartFailed { .. } => "E_START_FAILED",
+        RouteError::StartTimeout => "E_START_TIMEOUT",
         RouteError::FinalizeFailed { .. } => "E_FINALIZE_FAILED",
         RouteError::DiskFull { .. } => "E_DISK_FULL",
         RouteError::Internal { .. } => "E_INTERNAL",
@@ -1895,8 +3034,12 @@ mod tests {
             RouteSlot {
                 handle: None,
                 state: route_state.to_string(),
+                revision: 1,
                 final_path: None,
                 stop_notice: None,
+                border_token: None,
+                region_recording: None,
+                capture_warning: None,
             },
         );
     }
@@ -2040,7 +3183,10 @@ mod tests {
             }
             other => panic!("应映射为 App 音源（得到 {other:?}）"),
         }
-        assert_eq!(planned[0].video.canvas_w, 1920);
+        assert_eq!(
+            planned[0].video.resolution_cap,
+            route::ResolutionCap::Original
+        );
         assert_eq!(planned[0].video.fps, 30);
     }
 
@@ -2107,6 +3253,8 @@ mod tests {
             video: VideoCfgIn {
                 canvas_w: 640,
                 canvas_h: 360,
+                resolution_cap: ResolutionCapIn::Original,
+                expected_source: None,
                 fps: 30,
                 cursor: false,
             },
@@ -2115,6 +3263,7 @@ mod tests {
                 sources: vec![AudioSourceIn::System],
             },
             output_dir: "C:\\out".to_string(),
+            region_options: None,
         };
         let err = plan_routes(vec![base.clone()]).expect_err("isolated + system 应被拒绝");
         assert!(err.contains("E_INVALID_AUDIO_PLAN"), "得到 {err}");
@@ -2143,11 +3292,14 @@ mod tests {
         let state = EventOut::RouteState {
             id: "route-1".to_string(),
             state: "recording".to_string(),
+            revision: 1,
             stop_notice: None,
+            region_recording: None,
+            capture_warning: None,
         };
         assert_eq!(
             serde_json::to_value(&state).expect("serialize"),
-            serde_json::json!({ "event": "route_state", "id": "route-1", "state": "recording" })
+            serde_json::json!({ "event": "route_state", "id": "route-1", "state": "recording", "revision": 1 })
         );
 
         let level = EventOut::RouteLevel {
@@ -2165,7 +3317,10 @@ mod tests {
             code: "E_TARGET_LOST".to_string(),
             message: "窗口已关闭".to_string(),
             severity: "error".to_string(),
+            revision: 2,
             stop_notice: None,
+            region_recording: None,
+            capture_warning: None,
         };
         assert_eq!(
             serde_json::to_value(&error).expect("serialize"),
@@ -2174,18 +3329,22 @@ mod tests {
                 "id": "route-2",
                 "code": "E_TARGET_LOST",
                 "message": "窗口已关闭",
-                "severity": "error"
+                "severity": "error",
+                "revision": 2
             })
         );
 
         let finalized = EventOut::RouteFinalized {
             id: "route-3".to_string(),
             path: "C:\\out\\a.mkv".to_string(),
+            revision: 3,
             stop_notice: None,
+            region_recording: None,
+            capture_warning: None,
         };
         assert_eq!(
             serde_json::to_value(&finalized).expect("serialize"),
-            serde_json::json!({ "event": "route_finalized", "id": "route-3", "path": "C:\\out\\a.mkv" })
+            serde_json::json!({ "event": "route_finalized", "id": "route-3", "path": "C:\\out\\a.mkv", "revision": 3 })
         );
 
         let session = SessionOut {
@@ -2215,6 +3374,10 @@ mod tests {
         let e = RouteError::EncoderUnavailable;
         assert_eq!(route_error_code(&e), "E_ENCODER_UNAVAILABLE");
         assert_eq!(route_error_message(&e), "无可用编码器");
+
+        let e = RouteError::StartTimeout;
+        assert_eq!(route_error_code(&e), "E_START_TIMEOUT");
+        assert!(route_error_message(&e).contains("启动期限"));
     }
 
     #[test]
@@ -2233,8 +3396,11 @@ mod tests {
             routes: vec![RouteStateOut {
                 id: "route-1".to_string(),
                 state: "finalized".to_string(),
+                revision: 2,
                 final_path: Some("C:\\out\\x.mkv".to_string()),
                 stop_notice: None,
+                region_recording: None,
+                capture_warning: None,
             }],
             recovery: Vec::new(),
         };
@@ -2252,8 +3418,11 @@ mod tests {
             routes: vec![RouteStateOut {
                 id: "route-0".to_string(),
                 state: STATE_RECORDING.to_string(),
+                revision: 1,
                 final_path: None,
                 stop_notice: None,
+                region_recording: None,
+                capture_warning: None,
             }],
             recovery: Vec::new(),
         });
@@ -2282,7 +3451,10 @@ mod tests {
         hub.publish_alert(EventOut::RouteState {
             id: "route-1".to_string(),
             state: STATE_RECORDING.to_string(),
+            revision: 1,
             stop_notice: None,
+            region_recording: None,
+            capture_warning: None,
         });
 
         let deadline = std::time::Instant::now() + Duration::from_secs(2);
@@ -2309,11 +3481,14 @@ mod tests {
             video: VideoCfgIn {
                 canvas_w: 640,
                 canvas_h: 360,
+                resolution_cap: ResolutionCapIn::Original,
+                expected_source: None,
                 fps: 30,
                 cursor: false,
             },
             audio: AudioPlanIn { mode, sources },
             output_dir: "C:\\out".to_string(),
+            region_options: None,
         }
     }
 
@@ -2404,14 +3579,191 @@ mod tests {
     }
 
     fn insert_recording(state: &CommandsState, id: &str) {
-        state.routes.lock().expect("路由表锁").insert(
-            id.to_string(),
-            RouteSlot {
-                handle: None,
-                state: STATE_RECORDING.to_string(),
-                final_path: None,
-                stop_notice: None,
-            },
+        insert_route_state(state, id, STATE_RECORDING);
+    }
+
+    #[test]
+    fn unit_commands_commit_route_slots_is_atomic_and_recording() {
+        let state = CommandsState::new();
+        state
+            .commit_route_slots(&[("route-1".to_string(), None), ("route-2".to_string(), None)])
+            .expect("首批应一次入槽");
+        let routes = state.routes.lock().expect("路由表锁");
+        assert_eq!(routes.len(), 2);
+        assert!(routes.values().all(|slot| slot.state == STATE_RECORDING));
+        drop(routes);
+
+        insert_recording(&state, "route-3");
+        let err = state
+            .commit_route_slots(&[("route-3".to_string(), None), ("route-4".to_string(), None)])
+            .expect_err("任一槽冲突即整批拒绝");
+        assert!(err.contains("E_INTERNAL"), "得到 {err}");
+        let routes = state.routes.lock().expect("路由表锁");
+        assert_eq!(routes.len(), 3, "冲突批次不得部分插入 route-4");
+        assert!(!routes.contains_key("route-4"));
+    }
+
+    #[test]
+    fn unit_commands_stop_recording_slots_only_recording_and_empty_on_repeat() {
+        let state = CommandsState::new();
+        insert_route_state(&state, "route-1", STATE_RECORDING);
+        insert_route_state(&state, "route-2", STATE_STOPPING);
+        insert_route_state(&state, "route-3", "finalizing");
+        insert_route_state(&state, "route-4", STATE_FINALIZED);
+
+        let first = state.stop_recording_slots();
+        assert_eq!(first, vec!["route-1".to_string()]);
+        assert!(state.stop_recording_slots().is_empty(), "重复扫描应为空");
+        let routes = state.routes.lock().expect("路由表锁");
+        assert_eq!(routes["route-1"].state, STATE_STOPPING);
+        assert_eq!(routes["route-2"].state, STATE_STOPPING);
+        assert_eq!(routes["route-3"].state, "finalizing");
+    }
+
+    #[test]
+    fn unit_commands_publish_current_route_state_reads_latest_state() {
+        let state = CommandsState::new();
+        insert_recording(&state, "route-1");
+        let sub = state.hub.subscribe();
+        insert_route_state(&state, "route-1", STATE_STOPPING);
+        state.publish_current_route_state("route-1");
+        match sub
+            .alerts
+            .recv_timeout(Duration::from_secs(1))
+            .expect("应收到当前槽位状态")
+        {
+            EventOut::RouteState { id, state, .. } => {
+                assert_eq!(id, "route-1");
+                assert_eq!(state, STATE_STOPPING);
+            }
+            other => panic!("应 route_state（得到 {other:?}）"),
+        }
+    }
+
+    #[test]
+    fn unit_commands_state_publication_serializes_read_and_send() {
+        let state = Arc::new(CommandsState::new());
+        insert_recording(&state, "route-1");
+        let sub = state.hub.subscribe();
+
+        let guard = state.state_events.lock().expect("状态事件锁");
+        // 发布被挡住期间状态已停止；解锁后只能读到 stopping，不得补发旧 recording。
+        insert_route_state(&state, "route-1", STATE_STOPPING);
+        let publishing = {
+            let state = state.clone();
+            std::thread::spawn(move || state.publish_current_route_state("route-1"))
+        };
+        assert!(
+            sub.alerts.recv_timeout(Duration::from_millis(100)).is_err(),
+            "发布必须等待状态事件锁"
+        );
+        drop(guard);
+
+        match sub
+            .alerts
+            .recv_timeout(Duration::from_secs(1))
+            .expect("应收到 stopping")
+        {
+            EventOut::RouteState { state, .. } => assert_eq!(state, STATE_STOPPING),
+            other => panic!("应 route_state（得到 {other:?}）"),
+        }
+        publishing.join().expect("发布线程");
+        assert!(
+            sub.alerts.recv_timeout(Duration::from_millis(100)).is_err(),
+            "不得补发旧 recording"
+        );
+    }
+
+    #[test]
+    fn unit_commands_start_publish_cannot_be_overtaken_by_stop() {
+        let state = Arc::new(CommandsState::new());
+        insert_recording(&state, "route-1");
+        let sub = state.hub.subscribe();
+        let (read_tx, read_rx) = std::sync::mpsc::channel();
+        let gate = Arc::new(std::sync::Barrier::new(2));
+        let hook_gate = gate.clone();
+        *state.state_publish_hook.lock().expect("状态发布钩子") = Some(Arc::new(move || {
+            read_tx.send(()).expect("通知已读");
+            hook_gate.wait();
+        }));
+
+        let publishing = {
+            let state = state.clone();
+            std::thread::spawn(move || state.publish_current_route_state("route-1"))
+        };
+        read_rx
+            .recv_timeout(Duration::from_secs(1))
+            .expect("启动发布已读到 recording");
+        // 只拦 A；B 必须直接走真实发布路径。
+        *state.state_publish_hook.lock().expect("状态发布钩子") = None;
+
+        // 真实停止入口的扫描 + 发布：A 仍卡在“已读未发”。
+        let (stop_tx, stop_rx) = std::sync::mpsc::channel();
+        let stopping = {
+            let state = state.clone();
+            std::thread::spawn(move || {
+                let requested = state.stop_recording_slots();
+                stop_tx.send(()).expect("通知停止扫描完成");
+                for id in &requested {
+                    state.publish_current_route_state(id);
+                }
+            })
+        };
+        stop_rx
+            .recv_timeout(Duration::from_secs(1))
+            .expect("停止扫描已完成");
+        assert!(
+            sub.alerts.recv_timeout(Duration::from_millis(100)).is_err(),
+            "A 仍阻塞时不得出现 stopping"
+        );
+
+        // A 必须先完成 recording，再轮到 stopping；反序即回归。
+        gate.wait();
+        match sub
+            .alerts
+            .recv_timeout(Duration::from_secs(1))
+            .expect("首事件")
+        {
+            EventOut::RouteState { state, .. } => assert_eq!(state, STATE_RECORDING),
+            other => panic!("首事件应为 recording（得到 {other:?}）"),
+        }
+        match sub
+            .alerts
+            .recv_timeout(Duration::from_secs(1))
+            .expect("次事件")
+        {
+            EventOut::RouteState { state, .. } => assert_eq!(state, STATE_STOPPING),
+            other => panic!("次事件应为 stopping（得到 {other:?}）"),
+        }
+        publishing.join().expect("启动发布线程");
+        stopping.join().expect("停止发布线程");
+        assert!(
+            sub.alerts.recv_timeout(Duration::from_millis(100)).is_err(),
+            "不得再补发第三个旧状态"
+        );
+    }
+
+    #[test]
+    fn unit_commands_mark_finalized_publishes_only_once() {
+        let state = CommandsState::new();
+        insert_recording(&state, "route-1");
+        let sub = state.hub.subscribe();
+        let outcome = video_finalized("C:\\out\\once.mkv", None);
+        state.mark_finalized(&["route-1".to_string()], &outcome);
+        state.mark_finalized(&["route-1".to_string()], &outcome);
+
+        sub.alerts
+            .recv_timeout(Duration::from_secs(1))
+            .expect("首次收尾应发布一次");
+        assert!(
+            sub.alerts.recv_timeout(Duration::from_millis(100)).is_err(),
+            "重复 finalize 不得再次发布成品"
+        );
+        let routes = state.routes.lock().expect("路由表锁");
+        assert_eq!(routes["route-1"].state, STATE_FINALIZED);
+        assert_eq!(
+            routes["route-1"].final_path.as_deref(),
+            Some("C:\\out\\once.mkv")
         );
     }
 
@@ -2570,9 +3922,10 @@ mod tests {
             1024,
         )
         .expect("单屏内矩形应映射");
+        // 009A P1：保留精确奇数裁剪（401x301 → end=(481,501)），不再向下取偶吸附。
         assert_eq!(
             (crop.start_x, crop.start_y, crop.end_x, crop.end_y),
-            (80, 200, 480, 500)
+            (80, 200, 481, 501)
         );
         let err = route::region_crop_rect(
             route::RegionRect {
@@ -2944,7 +4297,10 @@ mod tests {
         let finalized = EventOut::RouteFinalized {
             id: "route-1".to_string(),
             path: r"C:\Users\elvis\Videos\out\final.mkv".to_string(),
+            revision: 2,
             stop_notice: None,
+            region_recording: None,
+            capture_warning: None,
         };
         let v = serde_json::to_value(&finalized).expect("serialize");
         assert_eq!(v["path"], r"C:\Users\elvis\Videos\out\final.mkv");
@@ -2995,5 +4351,983 @@ mod tests {
         // 相对穿越 id 照旧拒绝，文本不受脱敏影响。
         let err = validate_session_id("../evil").expect_err("穿越 id 应被拒绝");
         assert!(err.contains("../evil"), "得到 {err}");
+    }
+
+    // ─────────────────── 007/REQ-3/8：区域画质与边框 DTO 默认值/兼容矩阵 ───────────────────
+
+    /// 区域目标 + 指定 region_options 的 JSON（007 §3.1 typed 边界；options 段原样拼接）。
+    fn region_route_json(region_options: &str) -> String {
+        // options 形如 ""（字段缺失）、 r#","region_options": null"#、
+        // r#","region_options": {"quality": "standard"}"# 等，由调用方拼出。
+        format!(
+            r#"{{
+                "target": {{"kind": "region", "display_device": "\\\\?\\DISPLAY#A#1",
+                    "rect": {{"x": 10, "y": 20, "w": 450, "h": 300}}}},
+                "video": {{"canvas_w": 1920, "canvas_h": 1080, "fps": 30, "cursor": false}},
+                "audio": {{"mode": "isolated", "sources": [
+                    {{"kind": "app", "pid": 1234, "created_at_unix_ms": 1700000000000}}
+                ]}},
+                "output_dir": "C:\\out"{region_options}
+            }}"#
+        )
+    }
+
+    /// REQ-3/REQ-8：region_options 外层缺失/null/空对象与内层缺省的默认值；
+    /// 内层 null/未知枚举/错误类型由 Tauri 参数反序列化拒绝（不改 typed 边界）；
+    /// 显式 cursor=false 不被默认覆盖；quality 映射进 `VideoCfg.quality`。
+    #[test]
+    fn unit_region_controls_dto_defaults() {
+        assert_eq!(
+            RegionQualityIn::default(),
+            RegionQualityIn::Hd,
+            "REQ-1：内层 quality 缺省 = hd"
+        );
+
+        // 外层缺失 → None（缺省旧请求等效 hd/边框关，REQ-8）。
+        let cfg: RouteConfigIn =
+            serde_json::from_str(&region_route_json("")).expect("外层缺失应可解析");
+        assert_eq!(cfg.region_options, None);
+        let planned = plan_routes(vec![cfg]).expect("区域无选项应合法");
+        assert_eq!(
+            planned[0].video.quality,
+            route::VideoQuality::Hd,
+            "REQ-8：缺省旧请求等效 hd（12M 现状）"
+        );
+        assert!(
+            !planned[0].video.cursor,
+            "REQ-3：显式 cursor=false 不得被默认覆盖"
+        );
+
+        // 外层 null → 等效无选项。
+        let cfg: RouteConfigIn =
+            serde_json::from_str(&region_route_json(r#","region_options": null"#))
+                .expect("外层 null 应可解析并等效无选项");
+        assert_eq!(cfg.region_options, None, "外层 null 等效无选项");
+
+        // 空对象 → hd/false。
+        let cfg: RouteConfigIn =
+            serde_json::from_str(&region_route_json(r#","region_options": {}"#))
+                .expect("空对象应可解析");
+        assert_eq!(
+            cfg.region_options,
+            Some(RegionOptionsIn {
+                quality: RegionQualityIn::Hd,
+                show_border: false,
+            }),
+            "REQ-4：空对象等效 hd/false（边框默认关闭）"
+        );
+
+        // 内层字段缺省各取默认。
+        let cfg: RouteConfigIn = serde_json::from_str(&region_route_json(
+            r#","region_options": {"show_border": true}"#,
+        ))
+        .expect("内层 quality 缺省应取 Hd");
+        assert_eq!(
+            cfg.region_options,
+            Some(RegionOptionsIn {
+                quality: RegionQualityIn::Hd,
+                show_border: true,
+            })
+        );
+        let cfg: RouteConfigIn = serde_json::from_str(&region_route_json(
+            r#","region_options": {"quality": "standard"}"#,
+        ))
+        .expect("内层 show_border 缺省应取 false");
+        assert_eq!(
+            cfg.region_options,
+            Some(RegionOptionsIn {
+                quality: RegionQualityIn::Standard,
+                show_border: false,
+            })
+        );
+
+        // 画质/边框显式取值保留；quality 映射进管线 VideoCfg。
+        let cfg: RouteConfigIn = serde_json::from_str(&region_route_json(
+            r#","region_options": {"quality": "high", "show_border": true}"#,
+        ))
+        .expect("显式档位应可解析");
+        assert_eq!(
+            cfg.region_options,
+            Some(RegionOptionsIn {
+                quality: RegionQualityIn::High,
+                show_border: true,
+            })
+        );
+        let planned = plan_routes(vec![cfg]).expect("区域 + 区域选项应合法（geometry/fps 不变）");
+        assert_eq!(
+            planned[0].video.quality,
+            route::VideoQuality::High,
+            "§3.1：命令层区域从 region_options 映射画质"
+        );
+        assert!(
+            !planned[0].video.cursor,
+            "REQ-3：quality/high 不影响唯一 cursor 开关（显式 false 保留）"
+        );
+
+        // 内层 null / 未知枚举 / 错误类型 → Tauri 参数反序列化拒绝（不静默回落）。
+        for bad_options in [
+            r#","region_options": {"quality": null}"#,
+            r#","region_options": {"show_border": null}"#,
+            r#","region_options": {"quality": "ultra"}"#,
+            r#","region_options": {"quality": 1}"#,
+            r#","region_options": {"show_border": "false"}"#,
+        ] {
+            let json = region_route_json(bad_options);
+            // from_str 失败 = 拒绝发生在 typed DTO 反序列化层（§3.1/§4 错误路径表），
+            // 不伪称 planner 错误码，也不静默回落到其他画质。
+            let result = serde_json::from_str::<RouteConfigIn>(&json);
+            assert!(
+                result.is_err(),
+                "内层非法值 {bad_options} 必须被反序列化拒绝（得到 {result:?}）"
+            );
+        }
+    }
+
+    /// REQ-8：非区域请求不得被新选项改变——窗口/显示器携带非 null region_options
+    /// 在 planner 返回 E_INVALID_CONFIG；无选项时画质钉 Hd、其余字段不变；
+    /// 区域几何不随区域选项变化（rect 原样透传）。
+    #[test]
+    fn unit_non_region_controls_unchanged() {
+        // 窗口/显示器 + 非 null region_options → planner E_INVALID_CONFIG（启动前拒绝）。
+        for target in [
+            r#"{"kind": "window", "hwnd": 66052}"#.to_string(),
+            r#"{"kind": "monitor", "index": 0}"#.to_string(),
+        ] {
+            let json = format!(
+                r#"{{
+                    "target": {target},
+                    "video": {{"canvas_w": 1280, "canvas_h": 720, "fps": 30}},
+                    "audio": {{"mode": "all_tracks", "sources": [{{"kind": "system"}}]}},
+                    "output_dir": "C:\\out",
+                    "region_options": {{"quality": "standard"}}
+                }}"#
+            );
+            let cfg: RouteConfigIn =
+                serde_json::from_str(&json).expect("typed DTO 可解析（拒绝发生在 planner）");
+            let err = plan_routes(vec![cfg]).expect_err("非区域携带 region_options 必须拒绝");
+            assert!(
+                err.contains("E_INVALID_CONFIG"),
+                "REQ-8：非区域 + region_options 应 E_INVALID_CONFIG（得到 {err}）"
+            );
+        }
+
+        // 非区域（无选项）：画质钉 Hd，画布/fps/cursor 原样（既有行为不变）。
+        let planned = plan_routes(vec![base_route(
+            TargetIn::Monitor { index: 0 },
+            AudioMode::AllTracks,
+            vec![AudioSourceIn::System],
+        )])
+        .expect("显示器目标应合法");
+        assert_eq!(
+            planned[0].video.quality,
+            route::VideoQuality::Hd,
+            "REQ-8：非区域画质钉 Hd（窗口/显示器维持既有 12M）"
+        );
+        let v = &planned[0].video;
+        assert_eq!(
+            (v.resolution_cap, v.fps, v.cursor),
+            (route::ResolutionCap::Original, 30, false),
+            "REQ-8：非区域档位/fps/cursor 字段不变"
+        );
+
+        // 区域几何不变：携带区域选项时 rect/display_device 原样进入管线目标。
+        let cfg: RouteConfigIn = serde_json::from_str(&region_route_json(
+            r#","region_options": {"quality": "high"}"#,
+        ))
+        .expect("区域 + 选项应可解析");
+        let planned = plan_routes(vec![cfg]).expect("区域 + 选项应合法");
+        match &planned[0].target {
+            route::RouteTarget::Region {
+                display_device,
+                rect,
+            } => {
+                assert_eq!(display_device, r"\\?\DISPLAY#A#1");
+                assert_eq!(
+                    *rect,
+                    route::RegionRect {
+                        x: 10,
+                        y: 20,
+                        w: 450,
+                        h: 300
+                    },
+                    "REQ-2：区域选项不得改变几何（rect 原样透传）"
+                );
+            }
+            other => panic!("应映射为区域目标（得到 {other:?}）"),
+        }
+        assert_eq!(planned[0].video.fps, 30, "REQ-2：画质与帧率独立");
+    }
+
+    // ─────────────────── 007 B3 精简版 Desktop 接线单元测试 ───────────────────
+
+    mod b3_desktop_tests {
+        use super::*;
+        use crate::region_border::{
+            BorderHealth, BorderNative, BorderWindowSpec, NativeError, NativeWake, NativeWindow,
+        };
+        use std::sync::atomic::AtomicUsize;
+
+        struct MockNativeState {
+            next_win: AtomicU64,
+            created: AtomicUsize,
+            destroyed: AtomicUsize,
+            rects: Mutex<std::collections::HashMap<NativeWindow, PhysicalRect>>,
+            fail_show: AtomicBool,
+            fail_destroy: AtomicBool,
+            fail_health_affinity: AtomicBool,
+            health_error: Mutex<Option<String>>,
+            shutdown_seen: AtomicBool,
+        }
+
+        impl MockNativeState {
+            fn new() -> Arc<Self> {
+                Arc::new(Self {
+                    next_win: AtomicU64::new(1),
+                    created: AtomicUsize::new(0),
+                    destroyed: AtomicUsize::new(0),
+                    rects: Mutex::new(std::collections::HashMap::new()),
+                    fail_show: AtomicBool::new(false),
+                    fail_destroy: AtomicBool::new(false),
+                    fail_health_affinity: AtomicBool::new(false),
+                    health_error: Mutex::new(None),
+                    shutdown_seen: AtomicBool::new(false),
+                })
+            }
+        }
+
+        struct MockBorderNative {
+            shared: Arc<MockNativeState>,
+        }
+
+        impl Drop for MockBorderNative {
+            fn drop(&mut self) {
+                self.shared.shutdown_seen.store(true, Ordering::Release);
+            }
+        }
+
+        impl BorderNative for MockBorderNative {
+            fn query_build(&mut self) -> Result<u32, NativeError> {
+                Ok(22621)
+            }
+            fn is_composition_enabled(&mut self) -> Result<bool, NativeError> {
+                Ok(true)
+            }
+            fn create_hidden_border(
+                &mut self,
+                spec: &BorderWindowSpec,
+            ) -> Result<NativeWindow, NativeError> {
+                self.shared.created.fetch_add(1, Ordering::AcqRel);
+                let win =
+                    NativeWindow::for_test(self.shared.next_win.fetch_add(1, Ordering::AcqRel));
+                self.shared
+                    .rects
+                    .lock()
+                    .expect("rects")
+                    .insert(win, spec.rect);
+                Ok(win)
+            }
+            fn set_exclusion(&mut self, _window: NativeWindow) -> Result<(), NativeError> {
+                Ok(())
+            }
+            fn get_exclusion(&mut self, _window: NativeWindow) -> Result<u32, NativeError> {
+                Ok(0x11)
+            }
+            fn show_no_activate(&mut self, _window: NativeWindow) -> Result<(), NativeError> {
+                if self.shared.fail_show.load(Ordering::Acquire) {
+                    return Err(NativeError("C:\\Users\\alice\\secret show failed".into()));
+                }
+                Ok(())
+            }
+            fn destroy(&mut self, _window: NativeWindow) -> Result<(), NativeError> {
+                if self.shared.fail_destroy.load(Ordering::Acquire) {
+                    return Err(NativeError(
+                        "C:\\Users\\alice\\secret destroy failed".into(),
+                    ));
+                }
+                self.shared.destroyed.fetch_add(1, Ordering::AcqRel);
+                Ok(())
+            }
+            fn health_snapshot(
+                &mut self,
+                window: NativeWindow,
+            ) -> Result<BorderHealth, NativeError> {
+                if let Some(msg) = self.shared.health_error.lock().expect("health err").clone() {
+                    return Err(NativeError(msg));
+                }
+                let rect = self
+                    .shared
+                    .rects
+                    .lock()
+                    .expect("rects")
+                    .get(&window)
+                    .copied()
+                    .unwrap_or_default();
+                Ok(BorderHealth {
+                    window_alive: true,
+                    styles_match: true,
+                    rect,
+                    dwm_enabled: true,
+                    affinity: if self.shared.fail_health_affinity.load(Ordering::Acquire) {
+                        0
+                    } else {
+                        0x11
+                    },
+                })
+            }
+            fn wait_wakeup(&mut self, max_wait: Duration) -> NativeWake {
+                std::thread::sleep(max_wait.min(Duration::from_millis(15)));
+                NativeWake::Timer
+            }
+        }
+
+        struct MockPipeline {
+            attach_result: bool,
+            start_video_err: Mutex<Option<RouteError>>,
+            start_audio_err: Mutex<Option<RouteError>>,
+            abort_err: Mutex<Option<RouteError>>,
+            aborted_count: AtomicUsize,
+            audio_stop_waits: AtomicUsize,
+            on_start_video: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
+            on_start_audio: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
+            last_video_handles: Mutex<Vec<Arc<FakeActiveRoute>>>,
+        }
+
+        impl MockPipeline {
+            fn ok() -> Self {
+                Self {
+                    attach_result: true,
+                    start_video_err: Mutex::new(None),
+                    start_audio_err: Mutex::new(None),
+                    abort_err: Mutex::new(None),
+                    aborted_count: AtomicUsize::new(0),
+                    audio_stop_waits: AtomicUsize::new(0),
+                    on_start_video: Mutex::new(None),
+                    on_start_audio: Mutex::new(None),
+                    last_video_handles: Mutex::new(Vec::new()),
+                }
+            }
+        }
+
+        impl PipelineBackend for MockPipeline {
+            fn start_video(
+                &self,
+                cfgs: Vec<MultiRouteConfig>,
+                _settings: &Settings,
+            ) -> Result<Vec<ActiveRoute>, RouteError> {
+                if let Some(cb) = self.on_start_video.lock().expect("cb").as_ref() {
+                    cb();
+                }
+                if let Some(err) = self.start_video_err.lock().expect("err").clone() {
+                    return Err(err);
+                }
+                let mut out = Vec::with_capacity(cfgs.len());
+                let mut saved = Vec::with_capacity(cfgs.len());
+                for _ in cfgs {
+                    let fake = Arc::new(FakeActiveRoute::video(self.attach_result));
+                    saved.push(Arc::clone(&fake));
+                    out.push(ActiveRoute::Fake(fake));
+                }
+                *self.last_video_handles.lock().expect("saved") = saved;
+                Ok(out)
+            }
+
+            fn start_audio(
+                &self,
+                _config: AudioOnlyConfig,
+                _settings: &Settings,
+            ) -> Result<ActiveRoute, RouteError> {
+                if let Some(cb) = self.on_start_audio.lock().expect("cb").as_ref() {
+                    cb();
+                }
+                if let Some(err) = self.start_audio_err.lock().expect("err").clone() {
+                    return Err(err);
+                }
+                Ok(ActiveRoute::Fake(Arc::new(FakeActiveRoute::audio())))
+            }
+
+            fn abort_video(&self, handles: Vec<ActiveRoute>) -> Result<(), RouteError> {
+                self.aborted_count
+                    .fetch_add(handles.len(), Ordering::AcqRel);
+                if let Some(err) = self.abort_err.lock().expect("abort err").clone() {
+                    return Err(err);
+                }
+                Ok(())
+            }
+
+            fn attach_stopping(
+                &self,
+                handle: &ActiveRoute,
+                hook: Box<dyn FnOnce() + Send + 'static>,
+            ) -> bool {
+                match handle {
+                    ActiveRoute::Fake(f) => {
+                        if !f.attach_result {
+                            return false;
+                        }
+                        *f.stopping_hook.lock().expect("hook") = Some(hook);
+                        true
+                    }
+                    _ => false,
+                }
+            }
+
+            fn stop_and_wait_audio(
+                &self,
+                handle: &ActiveRoute,
+                _timeout: Duration,
+            ) -> Result<(), RouteError> {
+                handle.request_stop();
+                self.audio_stop_waits.fetch_add(1, Ordering::AcqRel);
+                Ok(())
+            }
+        }
+
+        fn fast_config() -> BorderConfig {
+            BorderConfig {
+                confirm_timeout: Duration::from_millis(500),
+                disposal_timeout: Duration::from_millis(500),
+                health_interval: Duration::from_millis(20),
+                queue_capacity: 16,
+            }
+        }
+
+        fn setup_state() -> (Arc<CommandsState>, Arc<MockNativeState>) {
+            let state = Arc::new(CommandsState::new());
+            let native_state = MockNativeState::new();
+            let mgr = Arc::new(
+                RegionBorderManager::spawn(
+                    MockBorderNative {
+                        shared: Arc::clone(&native_state),
+                    },
+                    fast_config(),
+                )
+                .expect("spawn mock border manager"),
+            );
+            state.install_border_manager(mgr);
+            (state, native_state)
+        }
+
+        fn region_route(show_border: bool) -> RouteConfigIn {
+            RouteConfigIn {
+                target: TargetIn::Region {
+                    display_device: r"\\?\DISPLAY#A#1".to_string(),
+                    rect: RectIn {
+                        x: 10,
+                        y: 20,
+                        w: 451,
+                        h: 301,
+                    },
+                },
+                video: VideoCfgIn {
+                    canvas_w: 1280,
+                    canvas_h: 720,
+                    resolution_cap: ResolutionCapIn::Original,
+                    expected_source: None,
+                    fps: 60,
+                    cursor: false,
+                },
+                audio: AudioPlanIn {
+                    mode: AudioMode::AllTracks,
+                    sources: vec![AudioSourceIn::System],
+                },
+                output_dir: r"C:\out".to_string(),
+                region_options: Some(RegionOptionsIn {
+                    quality: RegionQualityIn::High,
+                    show_border,
+                }),
+            }
+        }
+
+        fn window_route() -> RouteConfigIn {
+            base_route(
+                TargetIn::Window { hwnd: 66052 },
+                AudioMode::AllTracks,
+                vec![AudioSourceIn::System],
+            )
+        }
+
+        /// 矩阵 1：无边框视频路径不创建 token，仍执行全局 preflight，border == "off"。
+        #[test]
+        fn unit_b3_desktop_border_off_skips_token_and_runs_preflight() {
+            let (state, native) = setup_state();
+            let backend = MockPipeline::ok();
+            let (ids, _) = state
+                .start_video_with(vec![region_route(false)], &Settings::default(), &backend)
+                .expect("无边框区域启动应成功");
+            assert_eq!(ids.len(), 1);
+            assert_eq!(
+                native.created.load(Ordering::Acquire),
+                0,
+                "show_border=false 不应建边框"
+            );
+
+            let snap = state.hub.subscribe().snapshot;
+            let rr = snap.routes[0]
+                .region_recording
+                .as_ref()
+                .expect("应冻结区域元数据");
+            assert_eq!(rr.border, "off");
+            assert_eq!(
+                rr.rect,
+                RegionRectOut {
+                    x: 10,
+                    y: 20,
+                    w: 451,
+                    h: 301
+                }
+            );
+            assert_eq!(rr.quality, RegionQualityIn::High);
+            assert_eq!(rr.fps, 60);
+            assert!(!rr.cursor);
+            assert_eq!(snap.routes[0].revision, 1);
+
+            state.shutdown_border_service();
+            // shutdown 后全局 preflight 应拒绝新录制（即便无边框）。
+            let err = state
+                .start_video_with(vec![region_route(false)], &Settings::default(), &backend)
+                .expect_err("关闭后无边框批次也必须经 preflight 拒绝");
+            assert!(err.contains("E_REGION_BORDER_UNAVAILABLE"), "得到 {err}");
+        }
+
+        /// 矩阵 2：有边框视频完整生命周期 + stopping hook 确认销毁后变为 "closed"。
+        #[test]
+        fn unit_b3_desktop_border_on_lifecycle_and_hook_disposal() {
+            let (state, native) = setup_state();
+            let backend = MockPipeline::ok();
+            let (ids, _) = state
+                .start_video_with(vec![region_route(true)], &Settings::default(), &backend)
+                .expect("有边框启动应成功");
+            assert_eq!(native.created.load(Ordering::Acquire), 1);
+
+            let snap = state.hub.subscribe().snapshot;
+            let r = &snap.routes[0];
+            assert_eq!(r.id, ids[0]);
+            assert_eq!(r.revision, 1);
+            assert_eq!(r.region_recording.as_ref().unwrap().border, "shown");
+
+            // 触发管线 on_capture_stopping hook → 边框销毁 → border 变为 "closed"，revision 递增。
+            let fake = backend.last_video_handles.lock().unwrap()[0].clone();
+            fake.fire_stopping_hook();
+            assert_eq!(native.destroyed.load(Ordering::Acquire), 1);
+            let snap2 = state.hub.subscribe().snapshot;
+            assert_eq!(
+                snap2.routes[0].region_recording.as_ref().unwrap().border,
+                "closed"
+            );
+            assert!(snap2.routes[0].revision > 1);
+            state.shutdown_border_service();
+        }
+
+        /// 矩阵 3：show 失败 / attach_stopping=false / 在途取消 → 统一回滚边框与视频句柄，零残留槽位。
+        #[test]
+        fn unit_b3_desktop_start_failure_and_cancel_rollback() {
+            // 3a: show 失败
+            let (state, native) = setup_state();
+            native.fail_show.store(true, Ordering::Release);
+            let backend = MockPipeline::ok();
+            let err = state
+                .start_video_with(vec![region_route(true)], &Settings::default(), &backend)
+                .expect_err("show 失败应拒绝启动");
+            assert!(err.contains("E_REGION_BORDER_UNAVAILABLE"));
+            assert!(!err.contains(r"C:\Users\alice"), "路径必须脱敏：{err}");
+            assert_eq!(
+                native.destroyed.load(Ordering::Acquire),
+                1,
+                "已建边框应回收"
+            );
+            assert_eq!(
+                backend.aborted_count.load(Ordering::Acquire),
+                1,
+                "已启动句柄应回滚"
+            );
+            assert!(state.routes.lock().unwrap().is_empty(), "不得残留槽位");
+            state.shutdown_border_service();
+
+            // 3b: attach_stopping 返回 false
+            let (state, native) = setup_state();
+            let mut backend = MockPipeline::ok();
+            backend.attach_result = false;
+            let err = state
+                .start_video_with(vec![region_route(true)], &Settings::default(), &backend)
+                .expect_err("attach=false 必须整批回滚");
+            assert!(err.contains("E_START_FAILED"));
+            assert_eq!(native.destroyed.load(Ordering::Acquire), 1);
+            assert_eq!(backend.aborted_count.load(Ordering::Acquire), 1);
+            assert!(state.routes.lock().unwrap().is_empty());
+            state.shutdown_border_service();
+
+            // 3c: 在途取消
+            let (state, native) = setup_state();
+            let backend = MockPipeline::ok();
+            let st_cancel = Arc::clone(&state);
+            *backend.on_start_video.lock().unwrap() = Some(Box::new(move || {
+                if let Some(flag) = st_cancel.in_flight.lock().unwrap().as_ref() {
+                    flag.store(true, Ordering::Release);
+                }
+            }));
+            let err = state
+                .start_video_with(vec![region_route(true)], &Settings::default(), &backend)
+                .expect_err("在途取消不得提交");
+            assert!(err.contains("E_START_CANCELLED"));
+            assert_eq!(native.destroyed.load(Ordering::Acquire), 1);
+            assert_eq!(backend.aborted_count.load(Ordering::Acquire), 1);
+            assert!(state.routes.lock().unwrap().is_empty());
+            state.shutdown_border_service();
+        }
+
+        /// 矩阵 4（AC-3）：dispose 失败 / abort 失败 / FinalizeFailed → 置 cleanup_unknown 阻止新录制，不阻已有路收尾。
+        #[test]
+        fn unit_b3_desktop_cleanup_unknown_blocks_new_starts_but_allows_existing_finalize() {
+            let (state, native) = setup_state();
+            let backend = MockPipeline::ok();
+            // 先正常启动一路窗口录制，随后触发另一路 FinalizeFailed。
+            let (existing_ids, _) = state
+                .start_video_with(vec![window_route()], &Settings::default(), &backend)
+                .expect("已有路应启动成功");
+
+            *backend.start_video_err.lock().unwrap() = Some(RouteError::FinalizeFailed {
+                detail: r"C:\Users\bob\tmp rollback failed".to_string(),
+            });
+            let err = state
+                .start_video_with(vec![window_route()], &Settings::default(), &backend)
+                .expect_err("FinalizeFailed 应失败并置 cleanup_unknown");
+            assert!(!err.contains(r"C:\Users\bob"), "路径必须脱敏：{err}");
+            *backend.start_video_err.lock().unwrap() = None;
+
+            // 新视频与纯音频启动均被 cleanup_unknown 阻止。
+            let err_v = state
+                .start_video_with(vec![window_route()], &Settings::default(), &backend)
+                .expect_err("cleanup_unknown 必须阻止新视频录制");
+            assert!(err_v.contains("E_CLEANUP_UNKNOWN"), "得到 {err_v}");
+            let err_a = state
+                .start_audio_with(
+                    vec![AudioSourceIn::System],
+                    r"C:\out".to_string(),
+                    &Settings::default(),
+                    &backend,
+                )
+                .expect_err("cleanup_unknown 必须阻止新纯音频录制");
+            assert!(err_a.contains("E_CLEANUP_UNKNOWN"), "得到 {err_a}");
+
+            // 已有路仍可正常停止与收尾。
+            let stopped = state.stop_recording_slots();
+            assert_eq!(stopped, existing_ids);
+            state.mark_finalized(&existing_ids, &video_finalized(r"C:\out\ok.mkv", None));
+            assert_eq!(
+                state.routes.lock().unwrap()[&existing_ids[0]].state,
+                STATE_FINALIZED
+            );
+            let _ = native;
+            state.shutdown_border_service();
+        }
+
+        /// 矩阵 5（AC-3）：运行中 BorderFault → 归属路 unavailable + sticky border_error + 仅停该路；
+        /// 其他活动视频路收 capture_warning（不走 route_error），纯录音路不收。
+        #[test]
+        fn unit_b3_desktop_runtime_border_fault_and_cross_route_warning() {
+            let (state, native) = setup_state();
+            let backend = MockPipeline::ok();
+            // 同时存在：1 路有边框区域 + 1 路窗口视频 + 1 路纯录音。
+            let (v_ids, _) = state
+                .start_video_with(
+                    vec![region_route(true), window_route()],
+                    &Settings::default(),
+                    &backend,
+                )
+                .expect("双路视频启动");
+            let v_handles = backend.last_video_handles.lock().unwrap().clone();
+            let (a_ids, _) = state
+                .start_audio_with(
+                    vec![AudioSourceIn::System],
+                    r"C:\out".to_string(),
+                    &Settings::default(),
+                    &backend,
+                )
+                .expect("纯音频启动");
+
+            let sub = state.hub.subscribe();
+            // 注入捕获排除失效，等待周期健康检测触发 BorderFault。
+            native.fail_health_affinity.store(true, Ordering::Release);
+
+            let deadline = std::time::Instant::now() + Duration::from_secs(2);
+            let mut saw_capture_warning = false;
+            while std::time::Instant::now() < deadline {
+                if let Ok(evt) = sub.alerts.recv_timeout(Duration::from_millis(50)) {
+                    match evt {
+                        EventOut::CaptureWarning { id, .. } => {
+                            assert_eq!(id, v_ids[1], "仅同进程其他活动视频路收 capture_warning");
+                            saw_capture_warning = true;
+                        }
+                        EventOut::RouteError { id, .. } if id == v_ids[1] => {
+                            panic!("跨路警告不得走 route_error");
+                        }
+                        _ => {}
+                    }
+                }
+                if saw_capture_warning && v_handles[0].stopped.load(Ordering::Acquire) {
+                    break;
+                }
+            }
+
+            assert!(
+                v_handles[0].stopped.load(Ordering::Acquire),
+                "归属路必须被请求停止"
+            );
+            assert!(
+                !v_handles[1].stopped.load(Ordering::Acquire),
+                "其他视频路不得被连带停止"
+            );
+            assert!(
+                saw_capture_warning,
+                "其他活动视频路必须收到 capture_warning 事件"
+            );
+
+            let snap = state.hub.subscribe().snapshot;
+            let owner = snap.routes.iter().find(|r| r.id == v_ids[0]).unwrap();
+            let other_v = snap.routes.iter().find(|r| r.id == v_ids[1]).unwrap();
+            let audio = snap.routes.iter().find(|r| r.id == a_ids[0]).unwrap();
+
+            assert_eq!(
+                owner.region_recording.as_ref().unwrap().border,
+                "unavailable"
+            );
+            assert!(owner
+                .region_recording
+                .as_ref()
+                .unwrap()
+                .border_error
+                .is_some());
+            assert!(other_v.capture_warning.is_some());
+            assert_eq!(other_v.state, STATE_RECORDING);
+            assert!(
+                audio.capture_warning.is_none(),
+                "纯录音路不得收到 capture_warning"
+            );
+            state.shutdown_border_service();
+        }
+
+        /// 矩阵 6（AC-6）：纯音频校验失败不置门禁；调用返回 Err 一律保守置 cleanup_unknown；
+        /// 返回句柄后取消则 stop+wait 并置 cleanup_unknown。
+        #[test]
+        fn unit_b3_desktop_audio_nohandle_conservative_unknown() {
+            // 6a: 调用前校验失败不置 cleanup_unknown
+            let (state, _) = setup_state();
+            let backend = MockPipeline::ok();
+            let err = state
+                .start_audio_with(
+                    vec![],
+                    r"C:\out".to_string(),
+                    &Settings::default(),
+                    &backend,
+                )
+                .expect_err("空音源应在 planner 阶段拒绝");
+            assert!(err.contains("E_INVALID_CONFIG"), "得到 {err}");
+            assert!(
+                state.cleanup_unknown.lock().unwrap().is_none(),
+                "调用前拒绝不得置门禁"
+            );
+
+            // 6b: 实际调用返回 Err → 保守置 cleanup_unknown，不触发额外 stop/abort
+            *backend.start_audio_err.lock().unwrap() = Some(RouteError::StartFailed {
+                detail: r"C:\Users\carol\audio failed".to_string(),
+            });
+            let err = state
+                .start_audio_with(
+                    vec![AudioSourceIn::System],
+                    r"C:\out".to_string(),
+                    &Settings::default(),
+                    &backend,
+                )
+                .expect_err("纯音频启动失败应返回错误");
+            assert!(!err.contains(r"C:\Users\carol"), "路径必须脱敏：{err}");
+            assert!(
+                state.cleanup_unknown.lock().unwrap().is_some(),
+                "AC-6 必须保守置门禁"
+            );
+            assert_eq!(backend.audio_stop_waits.load(Ordering::Acquire), 0);
+            assert_eq!(backend.aborted_count.load(Ordering::Acquire), 0);
+
+            *backend.start_audio_err.lock().unwrap() = None;
+            let blocked = state
+                .start_audio_with(
+                    vec![AudioSourceIn::System],
+                    r"C:\out".to_string(),
+                    &Settings::default(),
+                    &backend,
+                )
+                .expect_err("后续新录制必须被阻止");
+            assert!(blocked.contains("E_CLEANUP_UNKNOWN"));
+            state.shutdown_border_service();
+
+            // 6c: 句柄返回后取消 → stop+wait 且置 cleanup_unknown
+            let (state, _) = setup_state();
+            let backend = MockPipeline::ok();
+            let st_cancel = Arc::clone(&state);
+            *backend.on_start_audio.lock().unwrap() = Some(Box::new(move || {
+                if let Some(flag) = st_cancel.in_flight.lock().unwrap().as_ref() {
+                    flag.store(true, Ordering::Release);
+                }
+            }));
+            let err = state
+                .start_audio_with(
+                    vec![AudioSourceIn::System],
+                    r"C:\out".to_string(),
+                    &Settings::default(),
+                    &backend,
+                )
+                .expect_err("句柄返回后取消应失败并置门禁");
+            assert!(err.contains("E_CLEANUP_UNKNOWN"));
+            assert_eq!(backend.audio_stop_waits.load(Ordering::Acquire), 1);
+            assert!(state.cleanup_unknown.lock().unwrap().is_some());
+            state.shutdown_border_service();
+        }
+
+        /// 矩阵 7：并发启动互斥 + 未初始化退出不创建服务 + 已初始化退出调用 shutdown。
+        #[test]
+        fn unit_b3_desktop_concurrent_start_and_exit_shutdown() {
+            // 未初始化时退出不创建 border_service
+            let fresh = CommandsState::new();
+            fresh.shutdown_border_service();
+            assert!(
+                fresh.border_service.get().is_none(),
+                "未初始化退出不得懒创建服务"
+            );
+
+            // 启动进行中 has_active_routes()==true 且二次启动拒绝
+            let (state, native) = setup_state();
+            let barrier = Arc::new(std::sync::Barrier::new(2));
+            let b_cb = Arc::clone(&barrier);
+            let backend = Arc::new(MockPipeline::ok());
+            *backend.on_start_video.lock().unwrap() = Some(Box::new(move || {
+                b_cb.wait();
+                b_cb.wait();
+            }));
+            let st1 = Arc::clone(&state);
+            let bk1 = Arc::clone(&backend);
+            let t = std::thread::spawn(move || {
+                st1.start_video_with(vec![window_route()], &Settings::default(), bk1.as_ref())
+            });
+            barrier.wait();
+            assert!(state.has_active_routes(), "在途启动期间应视为活动");
+            let dup = state
+                .start_video_with(vec![window_route()], &Settings::default(), backend.as_ref())
+                .expect_err("并发启动必须拒绝");
+            assert!(dup.contains("E_ALREADY_RECORDING"));
+            barrier.wait();
+            t.join().expect("线程 join").expect("首个启动应成功");
+
+            // 已初始化退出调用 shutdown
+            state.shutdown_border_service();
+            let deadline = std::time::Instant::now() + Duration::from_secs(1);
+            while !native.shutdown_seen.load(Ordering::Acquire)
+                && std::time::Instant::now() < deadline
+            {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            assert!(
+                native.shutdown_seen.load(Ordering::Acquire),
+                "退出必须关闭已初始化边框服务"
+            );
+        }
+
+        /// 矩阵 8：终态不回退、revision 单调递增、诊断粘滞与脱敏。
+        #[test]
+        fn unit_b3_desktop_revision_monotonic_and_terminal_sticky() {
+            let (state, native) = setup_state();
+            let backend = MockPipeline::ok();
+            let (ids, _) = state
+                .start_video_with(vec![region_route(true)], &Settings::default(), &backend)
+                .expect("启动成功");
+            let id = &ids[0];
+            assert_eq!(state.routes.lock().unwrap()[id].revision, 1);
+
+            // 停止：revision 1 -> 2
+            let stopped = state.stop_recording_slots();
+            assert_eq!(stopped, ids);
+            assert_eq!(state.routes.lock().unwrap()[id].revision, 2);
+
+            // dispose 失败：border=unavailable + border_error 脱敏 + revision 2 -> 3
+            native.fail_destroy.store(true, Ordering::Release);
+            let fake = backend.last_video_handles.lock().unwrap()[0].clone();
+            fake.fire_stopping_hook();
+            let rev_after_err = state.routes.lock().unwrap()[id].revision;
+            assert!(rev_after_err >= 3);
+            let rr = state.routes.lock().unwrap()[id]
+                .region_recording
+                .clone()
+                .unwrap();
+            assert_eq!(rr.border, "unavailable");
+            let b_err = rr.border_error.expect("应保留 border_error");
+            assert!(!b_err.message.contains(r"C:\Users\alice"), "诊断必须脱敏");
+
+            // 终态：revision 再递增，重复 mark_failed / mark_finalized 不回退也不再递增
+            state.mark_finalized(&ids, &video_finalized(r"C:\out\done.mkv", None));
+            let rev_final = state.routes.lock().unwrap()[id].revision;
+            assert!(rev_final > rev_after_err);
+            state.mark_failed(&ids, &RouteError::EncoderUnavailable, None);
+            assert_eq!(state.routes.lock().unwrap()[id].state, STATE_FINALIZED);
+            assert_eq!(state.routes.lock().unwrap()[id].revision, rev_final);
+            state.shutdown_border_service();
+        }
+
+        /// 009A AC-2/3/4/P1：无状态尺寸计划逐路计算（窗口/显示器/区域、不可用与不支持拒绝）。
+        #[test]
+        fn unit_009a_plan_video_sizes_matrix() {
+            let mons = vec![monitors::MonitorEntry {
+                index: 0,
+                x: 0,
+                y: 0,
+                width_px: 2560,
+                height_px: 1440,
+                is_primary: true,
+                gdi_device_name: Some(r"\\.\DISPLAY1".into()),
+                device_path: Some(r"\\?\DISPLAY#A#1".into()),
+                friendly_name: Some("Display 1".into()),
+                container_id: None,
+                hmonitor: 0x1001,
+                devmode_ok: true,
+            }];
+            let targets = vec![
+                TargetIn::Window { hwnd: 100 },
+                TargetIn::Window { hwnd: 200 },
+                TargetIn::Monitor { index: 0 },
+                TargetIn::Region {
+                    display_device: r"\\?\DISPLAY#A#1".into(),
+                    rect: RectIn {
+                        x: 0,
+                        y: 0,
+                        w: 65,
+                        h: 65,
+                    },
+                },
+                TargetIn::Region {
+                    display_device: r"\\?\DISPLAY#A#1".into(),
+                    rect: RectIn {
+                        x: 0,
+                        y: 0,
+                        w: 3000,
+                        h: 64,
+                    },
+                },
+            ];
+            let res = plan_video_sizes_with(&targets, route::ResolutionCap::Max1280, &mons, |h| {
+                if h == 100 {
+                    Some((1080, 1920))
+                } else {
+                    None
+                }
+            });
+            assert_eq!(res[0].status, "ok");
+            assert_eq!(res[0].output, Some(SizeInOut { w: 720, h: 1280 }));
+            assert_eq!(res[1].status, "unavailable");
+            assert_eq!(res[2].status, "ok");
+            assert_eq!(res[2].output, Some(SizeInOut { w: 1280, h: 720 }));
+            // 65×65 在 ≤1280 档不放大，输出 64×64（P1）
+            assert_eq!(res[3].status, "ok");
+            assert_eq!(res[3].output, Some(SizeInOut { w: 64, h: 64 }));
+            // 3000×64 在 ≤1280 档输出短轴 < 64，拒绝该档（P1）
+            assert_eq!(res[4].status, "unsupported");
+            assert!(res[4].output.is_none());
+        }
     }
 }

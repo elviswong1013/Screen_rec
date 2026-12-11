@@ -60,7 +60,7 @@ use common::*;
 use sr_audio::wasapi::{capture_process_loopback, AudioSourceSpec, CaptureError, CapturedPcm};
 use sr_pipeline::route::{
     start_audio_route, start_routes_with_options_and_rate, AudioRouteConfig, MultiRouteConfig,
-    RouteError, RouteHandle, RouteTarget, VideoCfg,
+    RouteError, RouteHandle, RouteTarget, VideoCfg, VideoQuality,
 };
 
 /// L2 音频用例串行门：同一测试二进制内 6 个用例各自起 ffplay/路由，串行执行
@@ -819,8 +819,9 @@ fn multitrack_isolation_case(output_rate: u32) {
                 hwnd: probe.hwnd_u64,
             },
             video: VideoCfg {
-                canvas_w: 640,
-                canvas_h: 360,
+                quality: VideoQuality::Hd,
+                resolution_cap: sr_pipeline::route::ResolutionCap::Original,
+                expected_source: None,
                 fps: 30,
                 cursor: true,
             },
@@ -949,8 +950,9 @@ fn it_backpressure_step_correction() {
             hwnd: probe.hwnd_u64,
         },
         video: VideoCfg {
-            canvas_w: 640,
-            canvas_h: 360,
+            quality: VideoQuality::Hd,
+            resolution_cap: sr_pipeline::route::ResolutionCap::Original,
+            expected_source: None,
             fps: 30,
             cursor: true,
         },

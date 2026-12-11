@@ -311,7 +311,7 @@ fn contains_snapped(rect: RectIn, m: &sr_enum::monitors::MonitorEntry) -> bool {
         && end_y <= m.y as i64 + m.height_px as i64
 }
 
-/// 区域录制目标载荷（纯函数，L1 注入显示器列表）：单屏包含 + 向下取偶 + ≥64×64。
+/// 区域录制目标载荷（纯函数，L1 注入显示器列表）：单屏包含 + 精确奇数保留 + ≥64×64（009A P1）。
 pub(crate) fn region_target_payload_from(
     request_id: &str,
     rect: RectIn,
@@ -323,24 +323,18 @@ pub(crate) fn region_target_payload_from(
             format!("区域尺寸不得为 0（{}x{}）", rect.w, rect.h),
         ));
     }
-    let snapped = RectIn {
-        x: rect.x,
-        y: rect.y,
-        w: rect.w & !1,
-        h: rect.h & !1,
-    };
-    if snapped.w < REGION_MIN_SIZE || snapped.h < REGION_MIN_SIZE {
+    if rect.w < REGION_MIN_SIZE || rect.h < REGION_MIN_SIZE {
         return Err(invalid(
             "E_INVALID_REGION",
             format!(
-                "区域尺寸过小（吸附后 {}x{}，要求 ≥{REGION_MIN_SIZE}x{REGION_MIN_SIZE}）",
-                snapped.w, snapped.h
+                "区域尺寸过小（{}x{}，要求 ≥{REGION_MIN_SIZE}x{REGION_MIN_SIZE}）",
+                rect.w, rect.h
             ),
         ));
     }
     let containing: Vec<&sr_enum::monitors::MonitorEntry> = monitors
         .iter()
-        .filter(|m| contains_snapped(snapped, m))
+        .filter(|m| contains_snapped(rect, m))
         .collect();
     if containing.is_empty() {
         return Err(invalid(
@@ -364,7 +358,7 @@ pub(crate) fn region_target_payload_from(
     }
     Ok(RegionTargetAddedOut {
         request_id: request_id.to_string(),
-        rect: snapped,
+        rect,
         display: RegionDisplayOut {
             device_name,
             device_path: monitor.device_path.clone(),
@@ -867,6 +861,8 @@ mod tests {
             gdi_device_name: gdi.map(str::to_string),
             device_path: path.map(str::to_string),
             container_id: None,
+            hmonitor: (index as isize) + 0x1000,
+            devmode_ok: true,
         }
     }
 
@@ -891,13 +887,14 @@ mod tests {
             &two_monitors(),
         )
         .expect("单屏内区域应接受");
+        // 009A P1：保留精确奇数物理像素（451x301 不向下取偶吸附），重采样前完整裁剪。
         assert_eq!(
             payload.rect,
             RectIn {
                 x: 150,
                 y: 225,
-                w: 450,
-                h: 300
+                w: 451,
+                h: 301
             }
         );
         assert_eq!(payload.display.device_name, r"\\.\DISPLAY1");

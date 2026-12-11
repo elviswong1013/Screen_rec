@@ -27,12 +27,13 @@
 //! ≤1 默认轨/类型；见 m7-green-report §4）。
 
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crate::inputs::check_input;
+use sr_core::process::background_command;
 use sr_core::redact::{paths_verbose, redact_path, redact_text_known_paths, redact_tool_error};
 use sr_core::tools::{resolve_tool_binary, ResolvedTool, ToolResolveError};
 
@@ -149,7 +150,7 @@ fn merge_impl(cfg: MergeConfig, cancel: Option<&AtomicBool>) -> Result<MergeOutc
     // ── sidecar 流拷贝（锁定构建；显式逐输入全轨映射 + c copy；无 -shortest） ──
     let args = build_merge_args(&inputs, &tmp);
     let ffmpeg = resolve_merge_tool("ffmpeg")?;
-    let mut child = Command::new(&ffmpeg.path)
+    let mut child = background_command(&ffmpeg.path)
         .args(&args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -378,7 +379,7 @@ fn build_merge_args(inputs: &[PathBuf], tmp: &Path) -> Vec<String> {
 /// 已知路径（被探测产物 + ffprobe 本体）替换，退出码保留。
 fn probe_track_counts(path: &Path) -> Result<(usize, usize), String> {
     let ffprobe = resolve_tool_binary("ffprobe").map_err(|e| render_tool_error(&e))?;
-    let out = Command::new(&ffprobe.path)
+    let out = background_command(&ffprobe.path)
         .args([
             "-v",
             "error",

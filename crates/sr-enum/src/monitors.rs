@@ -54,6 +54,10 @@ pub struct MonitorEntry {
     pub device_path: Option<String>,
     /// PnP ContainerId（规范化小写无花括号；缺失/全零 → None）。
     pub container_id: Option<String>,
+    /// 009B P4：枚举取得的物理 HMONITOR 裸值（0 表示无效/未绑定）。
+    pub hmonitor: isize,
+    /// 009B P4：是否经 `EnumDisplaySettingsW(DEVMODE)` 取得真实物理原点与尺寸（false = 仅 rcMonitor 回退）。
+    pub devmode_ok: bool,
 }
 
 /// DisplayConfig 目标元数据（已按 GDI 名关联前的中间形状）。
@@ -98,8 +102,17 @@ pub fn join_display_metadata(
         .collect()
 }
 
-/// 列出当前活动的显示设备。
+/// 列出当前活动的显示设备（UI 展示用：DisplayConfig 失败时仍返回 GDI 基本条目）。
 pub fn list_monitors() -> Result<Vec<MonitorEntry>, Error> {
+    list_monitors_inner(false)
+}
+
+/// 009B P4：严格物理显示器枚举（DisplayConfig 查询失败时显式报错，不折叠为空 Vec）。
+pub fn list_monitors_strict() -> Result<Vec<MonitorEntry>, Error> {
+    list_monitors_inner(true)
+}
+
+fn list_monitors_inner(strict: bool) -> Result<Vec<MonitorEntry>, Error> {
     let mut raw: Vec<RawMonitor> = Vec::new();
     unsafe {
         // EnumDisplayMonitors 同线程同步回调；返回 BOOL。
@@ -113,7 +126,11 @@ pub fn list_monitors() -> Result<Vec<MonitorEntry>, Error> {
         .map_err(|e| Error::Internal(format!("EnumDisplayMonitors 失败: {e}")))?;
     }
     let names: Vec<String> = raw.iter().map(|m| m.device_name.clone()).collect();
-    let targets = query_display_targets();
+    let targets = match query_display_targets() {
+        Ok(t) => t,
+        Err(e) if strict => return Err(Error::Internal(e)),
+        Err(_) => Vec::new(),
+    };
     let metas = join_display_metadata(&names, &targets);
     Ok(raw
         .into_iter()
@@ -131,9 +148,114 @@ pub fn list_monitors() -> Result<Vec<MonitorEntry>, Error> {
                 gdi_device_name: (!m.device_name.trim().is_empty()).then_some(m.device_name),
                 device_path: meta.device_path,
                 container_id: meta.container_id,
+                hmonitor: m.hmonitor,
+                devmode_ok: m.devmode_ok,
             }
         })
         .collect())
+}
+
+/// 009B P4：校验单个显示器物理证明（非零 HMONITOR + DEVMODE 成功 + 非空 GDI 名 + 正尺寸）。
+pub fn validate_physical_monitor(m: &MonitorEntry) -> Result<isize, String> {
+    if m.hmonitor == 0 {
+        return Err("显示器缺少有效 HMONITOR 绑定证明（fail closed）".into());
+    }
+    if !m.devmode_ok {
+        return Err(
+            "显示器仅取得 rcMonitor 回退，未通过 DEVMODE 物理尺寸证明（fail closed）".into(),
+        );
+    }
+    let gdi = m.gdi_device_name.as_deref().map(str::trim).unwrap_or("");
+    if gdi.is_empty() {
+        return Err("显示器缺少非空 GDI 设备名（fail closed）".into());
+    }
+    if m.width_px == 0 || m.height_px == 0 {
+        return Err(format!(
+            "显示器物理尺寸无效：{}x{}",
+            m.width_px, m.height_px
+        ));
+    }
+    Ok(m.hmonitor)
+}
+
+/// 009B P4：按稳定 `device_path` 或唯一 `gdi_device_name` 解析物理显示器；缺失或歧义一律 fail-closed。
+pub fn resolve_monitor_by_key<'a>(
+    monitors: &'a [MonitorEntry],
+    key: &str,
+) -> Result<&'a MonitorEntry, String> {
+    let key = key.trim();
+    if key.is_empty() {
+        return Err("显示器标识为空".into());
+    }
+    let by_path: Vec<&MonitorEntry> = monitors
+        .iter()
+        .filter(|m| {
+            m.device_path
+                .as_deref()
+                .is_some_and(|p| p.eq_ignore_ascii_case(key))
+        })
+        .collect();
+    if by_path.len() > 1 {
+        return Err("存在多个相同 device_path 的显示器（绑定歧义，fail closed）".into());
+    }
+    let matched = if let Some(&m) = by_path.first() {
+        m
+    } else {
+        let by_gdi: Vec<&MonitorEntry> = monitors
+            .iter()
+            .filter(|m| {
+                m.gdi_device_name
+                    .as_deref()
+                    .is_some_and(|g| g.eq_ignore_ascii_case(key))
+            })
+            .collect();
+        if by_gdi.len() > 1 {
+            return Err("存在多个相同 GDI 设备名的显示器（绑定歧义，fail closed）".into());
+        }
+        *by_gdi
+            .first()
+            .ok_or_else(|| "未找到匹配的物理显示器".to_string())?
+    };
+    validate_physical_monitor(matched)?;
+    // 校验该条目的 GDI 名在当前枚举中唯一
+    let gdi = matched.gdi_device_name.as_deref().unwrap_or("");
+    let gdi_count = monitors
+        .iter()
+        .filter(|m| {
+            m.gdi_device_name
+                .as_deref()
+                .is_some_and(|g| g.eq_ignore_ascii_case(gdi))
+        })
+        .count();
+    if gdi_count != 1 {
+        return Err("目标显示器 GDI 设备名不唯一（fail closed）".into());
+    }
+    Ok(matched)
+}
+
+/// 009B P4：按枚举条目索引解析并验证物理绑定证明（不使用序数猜测，返回真实 HMONITOR）。
+pub fn resolve_monitor_by_index<'a>(
+    monitors: &'a [MonitorEntry],
+    index: u32,
+) -> Result<&'a MonitorEntry, String> {
+    let matched = monitors
+        .iter()
+        .find(|m| m.index == index)
+        .ok_or_else(|| format!("显示器 index={index} 不存在"))?;
+    validate_physical_monitor(matched)?;
+    let gdi = matched.gdi_device_name.as_deref().unwrap_or("");
+    let gdi_count = monitors
+        .iter()
+        .filter(|m| {
+            m.gdi_device_name
+                .as_deref()
+                .is_some_and(|g| g.eq_ignore_ascii_case(gdi))
+        })
+        .count();
+    if gdi_count != 1 {
+        return Err("目标显示器 GDI 设备名不唯一（fail closed）".into());
+    }
+    Ok(matched)
 }
 
 struct RawMonitor {
@@ -143,6 +265,8 @@ struct RawMonitor {
     height_px: u32,
     primary: bool,
     device_name: String,
+    hmonitor: isize,
+    devmode_ok: bool,
 }
 
 /// 回调契约：extern "system" 内禁止 unwinding——collect_monitor 全程无 panic 路径。
@@ -173,7 +297,7 @@ fn collect_monitor(hmonitor: HMONITOR, out: &mut Vec<RawMonitor>) {
         let device = HSTRING::from(device_name.as_str());
         let mut dm = DEVMODEW::default();
         dm.dmSize = std::mem::size_of::<DEVMODEW>() as u16;
-        let (x, y, width_px, height_px) = if EnumDisplaySettingsW(
+        let (x, y, width_px, height_px, devmode_ok) = if EnumDisplaySettingsW(
             PCWSTR::from_raw(device.as_ptr()),
             ENUM_CURRENT_SETTINGS,
             &mut dm,
@@ -181,7 +305,7 @@ fn collect_monitor(hmonitor: HMONITOR, out: &mut Vec<RawMonitor>) {
         .as_bool()
         {
             let pos = dm.Anonymous1.Anonymous2.dmPosition;
-            (pos.x, pos.y, dm.dmPelsWidth, dm.dmPelsHeight)
+            (pos.x, pos.y, dm.dmPelsWidth, dm.dmPelsHeight, true)
         } else if info_ok {
             let r = &info.monitorInfo.rcMonitor;
             (
@@ -189,6 +313,7 @@ fn collect_monitor(hmonitor: HMONITOR, out: &mut Vec<RawMonitor>) {
                 r.top,
                 (r.right - r.left) as u32,
                 (r.bottom - r.top) as u32,
+                false,
             )
         } else {
             return;
@@ -200,31 +325,33 @@ fn collect_monitor(hmonitor: HMONITOR, out: &mut Vec<RawMonitor>) {
             height_px,
             primary,
             device_name,
+            hmonitor: hmonitor.0 as isize,
+            devmode_ok,
         });
     }
 }
 
-fn query_display_targets() -> Vec<DisplayTargetMeta> {
+fn query_display_targets() -> Result<Vec<DisplayTargetMeta>, String> {
     unsafe {
         let mut path_count = 0u32;
         let mut mode_count = 0u32;
-        if GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &mut path_count, &mut mode_count)
-            != ERROR_SUCCESS
-        {
-            return Vec::new();
+        let err =
+            GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &mut path_count, &mut mode_count);
+        if err != ERROR_SUCCESS {
+            return Err(format!("GetDisplayConfigBufferSizes 失败：{err:?}"));
         }
         let mut paths = vec![DISPLAYCONFIG_PATH_INFO::default(); path_count as usize];
         let mut modes = vec![DISPLAYCONFIG_MODE_INFO::default(); mode_count as usize];
-        if QueryDisplayConfig(
+        let err = QueryDisplayConfig(
             QDC_ONLY_ACTIVE_PATHS,
             &mut path_count,
             paths.as_mut_ptr(),
             &mut mode_count,
             modes.as_mut_ptr(),
             None,
-        ) != ERROR_SUCCESS
-        {
-            return Vec::new();
+        );
+        if err != ERROR_SUCCESS {
+            return Err(format!("QueryDisplayConfig 失败：{err:?}"));
         }
         paths.truncate(path_count as usize);
         let mut out = Vec::new();
@@ -243,7 +370,7 @@ fn query_display_targets() -> Vec<DisplayTargetMeta> {
                 container_id,
             });
         }
-        out
+        Ok(out)
     }
 }
 
@@ -339,4 +466,72 @@ fn container_id_for_device_path(device_path: &str) -> Option<String> {
 fn wide_to_string(wide: &[u16]) -> String {
     let end = wide.iter().position(|&c| c == 0).unwrap_or(wide.len());
     String::from_utf16_lossy(&wide[..end])
+}
+
+#[cfg(test)]
+mod p4_tests {
+    use super::*;
+
+    fn mk(
+        index: u32,
+        gdi: Option<&str>,
+        path: Option<&str>,
+        hmon: isize,
+        devmode_ok: bool,
+    ) -> MonitorEntry {
+        MonitorEntry {
+            index,
+            is_primary: index == 0,
+            x: (index as i32) * 1920,
+            y: 0,
+            width_px: 1920,
+            height_px: 1080,
+            friendly_name: Some(format!("Display {index}")),
+            gdi_device_name: gdi.map(str::to_string),
+            device_path: path.map(str::to_string),
+            container_id: None,
+            hmonitor: hmon,
+            devmode_ok,
+        }
+    }
+
+    #[test]
+    fn unit_p4_monitor_binding_rejects_rcmonitor_zero_hmon_and_ambiguity() {
+        // 仅 rcMonitor 回退（devmode_ok=false）→ fail closed
+        let rc_only = vec![mk(0, Some(r"\\.\DISPLAY1"), Some("path-a"), 0x101, false)];
+        assert!(resolve_monitor_by_key(&rc_only, "path-a").is_err());
+        assert!(resolve_monitor_by_index(&rc_only, 0).is_err());
+
+        // hmonitor=0 → fail closed
+        let no_hmon = vec![mk(0, Some(r"\\.\DISPLAY1"), Some("path-a"), 0, true)];
+        assert!(resolve_monitor_by_key(&no_hmon, "path-a").is_err());
+
+        // 重复 device_path → 歧义拒绝
+        let dup_path = vec![
+            mk(0, Some(r"\\.\DISPLAY1"), Some("path-dup"), 0x101, true),
+            mk(1, Some(r"\\.\DISPLAY2"), Some("path-dup"), 0x202, true),
+        ];
+        assert!(resolve_monitor_by_key(&dup_path, "path-dup").is_err());
+
+        // 重复 GDI 名 → 歧义拒绝
+        let dup_gdi = vec![
+            mk(0, Some(r"\\.\DISPLAY1"), Some("path-a"), 0x101, true),
+            mk(1, Some(r"\\.\DISPLAY1"), Some("path-b"), 0x202, true),
+        ];
+        assert!(resolve_monitor_by_key(&dup_gdi, "path-a").is_err());
+        assert!(resolve_monitor_by_index(&dup_gdi, 0).is_err());
+    }
+
+    #[test]
+    fn unit_p4_monitor_binding_survives_ordinal_swap_by_device_path() {
+        // 序数交换：path-b 排在 index=0、path-a 排在 index=1，仍精确绑定各自 HMONITOR
+        let swapped = vec![
+            mk(0, Some(r"\\.\DISPLAY2"), Some("path-b"), 0x202, true),
+            mk(1, Some(r"\\.\DISPLAY1"), Some("path-a"), 0x101, true),
+        ];
+        let a = resolve_monitor_by_key(&swapped, "path-a").expect("path-a 应唯一命中");
+        assert_eq!(a.hmonitor, 0x101);
+        let b = resolve_monitor_by_key(&swapped, "path-b").expect("path-b 应唯一命中");
+        assert_eq!(b.hmonitor, 0x202);
+    }
 }

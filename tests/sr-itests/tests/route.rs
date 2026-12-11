@@ -48,6 +48,7 @@ use common::*;
 use sr_pipeline::naming::sanitize_target_name;
 use sr_pipeline::route::{
     start_route_with_options, RouteConfig, RouteError, RouteHandle, RouteTarget, VideoCfg,
+    VideoQuality,
 };
 
 // ─────────────────────────── 内容级判定阈值（构造性保证 + scratch 实测） ───────────────────────────
@@ -588,8 +589,9 @@ fn it_single_route_frames_nonblank() {
     let h = start_route_ok(RouteConfig {
         target: RouteTarget::Window { hwnd: win.hwnd_u64 },
         video: VideoCfg {
-            canvas_w: 640,
-            canvas_h: 360,
+            quality: VideoQuality::Hd,
+            resolution_cap: sr_pipeline::route::ResolutionCap::Original,
+            expected_source: None,
             fps: 30,
             cursor: true,
         },
@@ -668,8 +670,9 @@ fn it_route_pipeline_mkv_valid() {
     let h = start_route_ok(RouteConfig {
         target: RouteTarget::Window { hwnd: win.hwnd_u64 },
         video: VideoCfg {
-            canvas_w: 640,
-            canvas_h: 360,
+            quality: VideoQuality::Hd,
+            resolution_cap: sr_pipeline::route::ResolutionCap::Original,
+            expected_source: None,
             fps: 30,
             cursor: true,
         },
@@ -778,8 +781,9 @@ fn it_segments_finalize_concat() {
         RouteConfig {
             target: RouteTarget::Window { hwnd: win.hwnd_u64 },
             video: VideoCfg {
-                canvas_w: 640,
-                canvas_h: 360,
+                quality: VideoQuality::Hd,
+                resolution_cap: sr_pipeline::route::ResolutionCap::Original,
+                expected_source: None,
                 fps: 30,
                 cursor: true,
             },
@@ -869,8 +873,9 @@ fn it_crash_kill_segments_playable() {
     let h = start_route_ok(RouteConfig {
         target: RouteTarget::Window { hwnd: win.hwnd_u64 },
         video: VideoCfg {
-            canvas_w: 640,
-            canvas_h: 360,
+            quality: VideoQuality::Hd,
+            resolution_cap: sr_pipeline::route::ResolutionCap::Original,
+            expected_source: None,
             fps: 30,
             cursor: true,
         },
@@ -960,8 +965,9 @@ fn it_cursor_toggle_degrades() {
         let h = start_route_ok(RouteConfig {
             target: RouteTarget::Window { hwnd: win.hwnd_u64 },
             video: VideoCfg {
-                canvas_w: 640,
-                canvas_h: 360,
+                quality: VideoQuality::Hd,
+                resolution_cap: sr_pipeline::route::ResolutionCap::Original,
+                expected_source: None,
                 fps: 30,
                 cursor,
             },

@@ -32,6 +32,7 @@ use std::time::{Duration, Instant};
 use common::*;
 use sr_pipeline::route::{
     start_routes, Finalized, MultiRouteConfig, RouteError, RouteHandle, RouteTarget, VideoCfg,
+    VideoQuality,
 };
 
 /// 录制时长（REQ-27：≥10 分钟；620s = 600s 保底 + 20s 余量）。
@@ -523,8 +524,9 @@ fn manual_soak_two_routes_10min() {
                 hwnd: win_a.hwnd_u64,
             },
             video: VideoCfg {
-                canvas_w: CANVAS.0,
-                canvas_h: CANVAS.1,
+                quality: VideoQuality::Hd,
+                resolution_cap: sr_pipeline::route::ResolutionCap::Original,
+                expected_source: None,
                 fps: FPS,
                 cursor: true,
             },
@@ -536,8 +538,9 @@ fn manual_soak_two_routes_10min() {
                 hwnd: win_b.hwnd_u64,
             },
             video: VideoCfg {
-                canvas_w: CANVAS.0,
-                canvas_h: CANVAS.1,
+                quality: VideoQuality::Hd,
+                resolution_cap: sr_pipeline::route::ResolutionCap::Original,
+                expected_source: None,
                 fps: FPS,
                 cursor: true,
             },

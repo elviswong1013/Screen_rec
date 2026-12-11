@@ -18,11 +18,11 @@ use common::*;
 use sr_audio::wasapi::AudioSourceSpec;
 use sr_pipeline::route::{
     start_routes_with_encoder, Finalized, MultiRouteConfig, RouteError, RouteTarget, VideoCfg,
+    VideoQuality,
 };
 
 static GATE: Mutex<()> = Mutex::new(());
 
-const CANVAS: (u32, u32) = (1920, 1080);
 const FPS: u32 = 30;
 
 fn soak_secs() -> u64 {
@@ -240,8 +240,9 @@ fn cfg(out: &Path, pid: u32, created: u64) -> MultiRouteConfig {
     MultiRouteConfig {
         target: RouteTarget::Monitor { index: 0 },
         video: VideoCfg {
-            canvas_w: CANVAS.0,
-            canvas_h: CANVAS.1,
+            quality: VideoQuality::Hd,
+            resolution_cap: sr_pipeline::route::ResolutionCap::Original,
+            expected_source: None,
             fps: FPS,
             cursor: false,
         },

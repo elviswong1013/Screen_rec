@@ -23,6 +23,7 @@ use sr_audio::wasapi::AudioSourceSpec;
 use sr_pipeline::route::{
     start_audio_only_with_options_and_rate, start_routes_with_options_and_rate, AudioOnlyConfig,
     AudioOnlyHandle, MultiRouteConfig, RouteError, RouteHandle, RouteTarget, VideoCfg,
+    VideoQuality,
 };
 
 /// 同一测试二进制内所有用例串行（ffplay/采集/WGC/编码器叠加会超出已验证并发面）。
@@ -327,8 +328,9 @@ fn route_sample_rate_case(rate: u32) {
         vec![MultiRouteConfig {
             target: RouteTarget::Window { hwnd: win.hwnd_u64 },
             video: VideoCfg {
-                canvas_w: 640,
-                canvas_h: 360,
+                quality: VideoQuality::Hd,
+                resolution_cap: sr_pipeline::route::ResolutionCap::Original,
+                expected_source: None,
                 fps: 30,
                 cursor: false,
             },

@@ -14,7 +14,7 @@ crate-type = ["rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-# REQ-30：托盘（tray-icon）与托盘图标 ico 解码（image-ico，用现有占位 icons/icon.ico）
+# REQ-30：托盘（tray-icon）与托盘图标 ico 解码（image-ico，使用应用 icons/icon.ico）
 tauri = { version = "2.12.4", features = ["tray-icon", "image-ico"] }
 # REQ-30 单实例（tauri 2.x 官方插件；二次启动聚焦已有窗口）
 tauri-plugin-single-instance = "2"

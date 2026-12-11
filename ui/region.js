@@ -23,6 +23,8 @@ const invoke = isTauri ? window.__TAURI__.core.invoke : null;
 
 const overlay = document.getElementById('overlay');
 const hint = document.getElementById('hint');
+const hintText = document.getElementById('hint-text') || hint;
+const cancelBtn = document.getElementById('btn-cancel');
 
 const HINT_SCREENSHOT = '按住左键拖出截图区域 · 松开或 Enter 确认 · Esc 取消';
 const HINT_RECORD = '按住左键拖出录制区域 · 松开或 Enter 确认 · Esc 取消';
@@ -88,7 +90,7 @@ async function loadContext() {
     console.warn('[region] get_region_context 失败（回退截图模式）:', e);
   }
   hint.classList.remove('err');
-  hint.textContent = ctx.mode === 'record' ? HINT_RECORD : HINT_SCREENSHOT;
+  hintText.textContent = ctx.mode === 'record' ? HINT_RECORD : HINT_SCREENSHOT;
 }
 
 function init() {
@@ -106,7 +108,7 @@ window.__regionContextChanged = () => {
 };
 
 function showError(msg) {
-  hint.textContent = `${msg} · Esc 关闭`;
+  hintText.textContent = `${msg} · Esc 或点击取消关闭`;
   hint.classList.add('err');
 }
 
@@ -117,15 +119,32 @@ function resetSelection() {
 }
 
 function cancel() {
+  // AC-7：空闲、拖拽中与确认等待中均可取消；先清理拖拽态，失败在覆盖层显式可见。
+  resetSelection();
+  busy = false;
   const call = ctx.mode === 'record' && ctx.request_id
     ? backend.cancelRegionRecord(ctx.request_id)
     : backend.close();
-  call.catch((e) => console.error('[region] 取消区域覆盖层失败:', e));
+  call.catch((e) => {
+    console.error('[region] 取消区域覆盖层失败:', e);
+    showError(`取消失败：${e}`);
+  });
+}
+
+if (cancelBtn) {
+  ['mousedown', 'mouseup', 'mousemove'].forEach((ev) => {
+    cancelBtn.addEventListener(ev, (e) => e.stopPropagation());
+  });
+  cancelBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    e.preventDefault();
+    cancel();
+  });
 }
 
 function finalRect(phys) {
-  // 录制：输出 = 向下取偶后的最终尺寸（与后端确认/启动口径一致）。
-  return ctx.mode === 'record' ? G.snapPhysicalRect(phys) : phys;
+  // 009A P1：录制与截图均保留精确整数物理选区（不再向下取偶吸附）。
+  return phys;
 }
 
 async function confirm(rect) {
@@ -133,7 +152,7 @@ async function confirm(rect) {
   if (!geom) { showError('几何信息尚未就绪，请稍候再试'); return; }
   if (rect.w < MIN_CLIENT_PX || rect.h < MIN_CLIENT_PX) {
     resetSelection();
-    hint.textContent = '选区过小，已放弃 · 重新拖拽或 Esc 取消';
+    hintText.textContent = '选区过小，已放弃 · 重新拖拽或 Esc 取消';
     return;
   }
   busy = true;
@@ -141,7 +160,7 @@ async function confirm(rect) {
   const final = finalRect(phys);
   hint.classList.remove('err');
   if (ctx.mode === 'record') {
-    hint.textContent = `正在确认录制区域 ${final.w} × ${final.h}…`;
+    hintText.textContent = `正在确认录制区域 ${final.w} × ${final.h}…`;
     try {
       await backend.confirmRegionRecord(ctx.request_id, phys);
       // 后端隐藏覆盖层 → 交付 → 关闭；成功路径无需再发 close。
@@ -151,7 +170,7 @@ async function confirm(rect) {
     }
     return;
   }
-  hint.textContent = `正在截图 ${phys.w} × ${phys.h}…`;
+  hintText.textContent = `正在截图 ${phys.w} × ${phys.h}…`;
   try {
     // 后端在完成截图后关闭覆盖层（本窗口）；成功时无需再发 close。
     await backend.takeRegionScreenshot(phys);
@@ -187,7 +206,7 @@ overlay.addEventListener('mousemove', (e) => {
     w: Math.max(1, Math.round(rect.w * scale)),
     h: Math.max(1, Math.round(rect.h * scale)),
   };
-  const shown = ctx.mode === 'record' ? G.snapPhysicalRect(phys) : phys;
+  const shown = phys;
   sel.innerHTML = `<span class="region-size">${shown.w} × ${shown.h}</span>`;
 });
 

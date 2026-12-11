@@ -19,7 +19,7 @@ use std::time::Duration;
 use common::*;
 use sr_pipeline::route::{
     start_routes_with_encoder, start_routes_with_options, MultiRouteConfig, RouteError,
-    RouteTarget, VideoCfg,
+    RouteTarget, VideoCfg, VideoQuality,
 };
 
 static GATE: Mutex<()> = Mutex::new(());
@@ -77,8 +77,9 @@ fn cfg(out: &Path) -> MultiRouteConfig {
     MultiRouteConfig {
         target: RouteTarget::Monitor { index: 0 },
         video: VideoCfg {
-            canvas_w: 640,
-            canvas_h: 360,
+            quality: VideoQuality::Hd,
+            resolution_cap: sr_pipeline::route::ResolutionCap::Original,
+            expected_source: None,
             fps: 30,
             cursor: false,
         },
