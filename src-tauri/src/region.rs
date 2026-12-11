@@ -153,6 +153,7 @@ impl RegionOverlayState {
         Ok(())
     }
 
+    #[cfg(test)]
     fn is_closing(&self) -> bool {
         self.inner.lock().expect("region overlay 状态锁").closing
     }

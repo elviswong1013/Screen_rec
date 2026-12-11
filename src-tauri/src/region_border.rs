@@ -89,6 +89,7 @@ pub struct NativeWindow(u64);
 
 #[cfg(test)]
 impl NativeWindow {
+    #[allow(dead_code)]
     pub(crate) fn for_test(id: u64) -> Self {
         Self(id)
     }
@@ -101,6 +102,7 @@ pub struct NativeError(pub String);
 /// `create_hidden_border` 的完整策略载荷（固定策略由管理器生成，调用方不可定制）。
 #[derive(Clone, Debug)]
 pub struct BorderWindowSpec {
+    #[allow(dead_code)]
     pub token: BorderToken,
     pub rect: PhysicalRect,
     /// 必须 == 0x8000_0000（WS_POPUP）。
@@ -244,7 +246,9 @@ impl Default for BorderConfig {
 #[derive(Clone, Debug)]
 pub(crate) struct NativeSnapshot {
     pub dead: bool,
+    #[allow(dead_code)]
     pub closing: bool,
+    #[allow(dead_code)]
     pub pending_cleanup: bool,
     pub tokens: Vec<NativeTokenSnapshot>,
 }
@@ -253,7 +257,9 @@ pub(crate) struct NativeSnapshot {
 #[derive(Clone, Debug)]
 pub(crate) struct NativeTokenSnapshot {
     pub token: BorderToken,
+    #[allow(dead_code)]
     pub source_token: String,
+    #[allow(dead_code)]
     pub status: BorderStatus,
     pub original_cause: Option<String>,
     pub cleanup_failure: Option<String>,
@@ -4571,7 +4577,6 @@ mod tests {
             struct Caller {
                 kind: &'static str,
                 id: usize,
-                token: BorderToken,
                 result: mpsc::Receiver<Result<(), BorderError>>,
             }
             let mut callers: Vec<Caller> = Vec::new();
@@ -4581,14 +4586,14 @@ mod tests {
                 let tk = *t; // 拥有值（闭包须 'static，不借用局部迭代目标）
                 let (rd, rx) = bg_caller_ready(move || m.prepare(tk, r));
                 readies.push(rd);
-                callers.push(Caller { kind: "prepare", id: i + 1, token: tk, result: rx });
+                callers.push(Caller { kind: "prepare", id: i + 1, result: rx });
             }
             for (i, t) in show_targets.iter().enumerate() {
                 let m = Arc::clone(&mgr);
                 let tk = *t;
                 let (rd, rx) = bg_caller_ready(move || m.show(tk));
                 readies.push(rd);
-                callers.push(Caller { kind: "show", id: i + 1, token: tk, result: rx });
+                callers.push(Caller { kind: "show", id: i + 1, result: rx });
             }
             // 收齐 8 个就绪信号（公共入场信号，不窥探队列；逐信号只消费一次）
             let mut got_ready: Vec<bool> = vec![false; callers.len()];
