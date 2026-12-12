@@ -22,7 +22,7 @@ const post = () => fetch('/${t}/report', {
   })
 }).catch(() => {});
 let y = 0;
-setInterval(() => { y = (y + 120) % 600; window.scrollTo(0, y); post(); }, 250);
+setInterval(() => { y = (y + 150) % 1050; window.scrollTo(0, y); post(); }, 350);
 window.addEventListener('resize', post);
 post();
 </script></body></html>`;

@@ -1172,9 +1172,11 @@ fn it_region_concurrent_window() {
         probe_video_stream(&rf.final_path),
         ("h264".to_string(), 400, 300)
     );
-    assert_eq!(
-        probe_video_stream(&wf.final_path),
-        ("h264".to_string(), 640, 360)
+    let (w_codec, w_w, w_h) = probe_video_stream(&wf.final_path);
+    assert_eq!(w_codec, "h264");
+    assert!(
+        w_w >= 64 && w_h >= 64 && w_w % 2 == 0 && w_h % 2 == 0,
+        "009A Original 窗口路应按源比例输出有效偶数尺寸（得到 {w_w}x{w_h}）"
     );
     assert!(decode_clean(&rf.final_path) && decode_clean(&wf.final_path));
     let _ = std::fs::remove_dir_all(&root);

@@ -152,7 +152,7 @@ try {
         $steps.S1 = @{ status = $(if ($refKind) { 'PASS' } else { 'NO-GO' }); ref = $refKind; dpr = $baseFx.dpr; uia = $baseUia; dwm = $baseDwm; rel = @{ L = $relL; T = $relT } }
 
         # S2 Scroll invariance
-        $sy1 = $baseFx.scrollY; Start-Sleep -Milliseconds 1200
+        $sy1 = $baseFx.scrollY; Start-Sleep -Milliseconds 800
         $fx2 = Get-FixtureState $port $tok; $c2 = Get-DocCandidates $hwnd $chromeProc.Id
         $s2Ok = ($c2.Count -eq 1 -and $fx2.scrollH -ge (2 * $fx2.clientH) -and $fx2.scrollY -ne $sy1 -and [Math]::Abs($c2[0].H - $baseUia.H) -le 1)
         $steps.S2 = @{ status = $(if ($s2Ok) { 'PASS' } else { 'NO-GO' }); scrollY1 = $sy1; scrollY2 = $fx2.scrollY; scrollH = $fx2.scrollH; uiaHDelta = $(if ($c2.Count -eq 1) { $c2[0].H - $baseUia.H } else { $null }) }
@@ -160,14 +160,19 @@ try {
         # Work area for S3/S4
         $wa = New-Object RECT; [void][SrProbeWin32]::SystemParametersInfoW(0x0030, 0, [ref]$wa, 0)
         $flags = [uint32](0x0010 -bor 0x0004) # SWP_NOACTIVATE | SWP_NOZORDER
+        $moveFlags = [uint32]($flags -bor 0x0001) # + SWP_NOSIZE
 
         # S3 Move (2 positions)
         $s3Ok = $true; $s3Recs = @()
-        foreach ($pos in @(@($wa.Left + 80, $wa.Top + 60), @($wa.Left + 200, $wa.Top + 120))) {
-            [void][SrProbeWin32]::SetWindowPos($hwnd, [IntPtr]::Zero, $pos[0], $pos[1], 960, 680, $flags)
+        $moveTargets = @(
+            @{ X = ($wa.Left + 80); Y = ($wa.Top + 60) },
+            @{ X = ($wa.Left + 200); Y = ($wa.Top + 120) }
+        )
+        foreach ($pos in $moveTargets) {
+            [void][SrProbeWin32]::SetWindowPos($hwnd, [IntPtr]::Zero, $pos.X, $pos.Y, 0, 0, $moveFlags)
             Start-Sleep -Milliseconds 1500
             $d = Get-DwmRect $hwnd; $c = Get-DocCandidates $hwnd $chromeProc.Id
-            $ok = ($c.Count -eq 1 -and [Math]::Abs(($c[0].L - $d.L) - $relL) -le 1 -and [Math]::Abs(($c[0].T - $d.T) - $relT) -le 1)
+            $ok = ($c.Count -eq 1 -and [Math]::Abs(($c[0].L - $d.L) - $relL) -le 1 -and [Math]::Abs(($c[0].T - $d.T) - $relT) -le 1 -and [Math]::Abs($c[0].W - $baseUia.W) -le 1 -and [Math]::Abs($c[0].H - $baseUia.H) -le 1)
             if (-not $ok) { $s3Ok = $false }
             $s3Recs += @{ req = $pos; dwm = $d; uia = $(if ($c.Count -eq 1) { $c[0] } else { $null }); ok = $ok }
         }
@@ -175,8 +180,12 @@ try {
 
         # S4 Resize (2 sizes)
         $s4Ok = $true; $s4Recs = @()
-        foreach ($sz in @(@(840, 620), @(1040, 740))) {
-            [void][SrProbeWin32]::SetWindowPos($hwnd, [IntPtr]::Zero, $wa.Left + 100, $wa.Top + 80, $sz[0], $sz[1], $flags)
+        $sizeTargets = @(
+            @{ W = 840; H = 620 },
+            @{ W = 1040; H = 740 }
+        )
+        foreach ($sz in $sizeTargets) {
+            [void][SrProbeWin32]::SetWindowPos($hwnd, [IntPtr]::Zero, ($wa.Left + 100), ($wa.Top + 80), $sz.W, $sz.H, $flags)
             Start-Sleep -Milliseconds 1800
             $d = Get-DwmRect $hwnd; $c = Get-DocCandidates $hwnd $chromeProc.Id; $fx = Get-FixtureState $port $tok
             $ok = ($c.Count -eq 1 -and $fx -and $refKind -and (Test-DimMatch $c[0] $fx $refKind))
@@ -203,7 +212,7 @@ try {
         $exited = $chromeProc.WaitForExit(10000)
         $steps.S6 = @{ status = $(if ($exited) { 'PASS' } else { 'BLOCKED' }); gracefulExit = $exited }
 
-        $allPass = ($steps.Values | Where-Object { $_.status -ne 'PASS' }).Count -eq 0
+        $allPass = @($steps.Values | Where-Object { $_.status -ne 'PASS' }).Count -eq 0
         $verdict = if ($allPass) { 'GO' } elseif ($steps.S6.status -eq 'BLOCKED') { 'BLOCKED' } else { 'NO-GO' }
     }
 } catch {
