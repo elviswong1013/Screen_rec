@@ -82,6 +82,8 @@ pub struct RectIn {
 pub enum TargetIn {
     /// 窗口（HWND 数值化；身份由 sr-pipeline/sr-enum 侧解析）。
     Window { hwnd: u64 },
+    /// 008-B：浏览器可见网页内容区（显式与整窗分离，绝不静默降级）。
+    Viewport { hwnd: u64 },
     /// 显示器（与 sr-enum 枚举同一索引空间，0..n-1）。
     Monitor { index: u32 },
     /// 矩形区域（物理桌面坐标；M18 录制目标）。
@@ -1840,6 +1842,7 @@ pub async fn plan_video_sizes(
             resolution_cap.into(),
             &monitors,
             query_window_tentative_size,
+            |hwnd| sr_enum::viewport::resolve_browser_viewport(hwnd).map(|g| (g.width, g.height)),
         ))
     })
     .await
@@ -1881,37 +1884,43 @@ fn plan_video_sizes_with(
     cap: route::ResolutionCap,
     monitors: &[monitors::MonitorEntry],
     window_size: impl Fn(u64) -> Option<(u32, u32)>,
+    viewport_size: impl Fn(u64) -> Result<(u32, u32), String>,
 ) -> Vec<PlannedSizeOut> {
     targets
         .iter()
         .map(|target| {
-            let (src, min_axis, missing_reason) = match target {
+            let (src, min_axis) = match target {
                 TargetIn::Window { hwnd } => (
-                    window_size(*hwnd),
+                    window_size(*hwnd)
+                        .ok_or_else(|| "无法读取窗口尺寸（窗口可能已最小化或关闭）".to_string()),
                     route::VIDEO_MIN_AXIS,
-                    "无法读取窗口尺寸（窗口可能已最小化或关闭）",
                 ),
+                TargetIn::Viewport { hwnd } => (viewport_size(*hwnd), route::REGION_MIN_AXIS),
                 TargetIn::Monitor { index } => (
                     monitors
                         .iter()
                         .find(|m| m.index == *index)
-                        .map(|m| (m.width_px, m.height_px)),
+                        .map(|m| (m.width_px, m.height_px))
+                        .ok_or_else(|| "未找到对应显示器".to_string()),
                     route::VIDEO_MIN_AXIS,
-                    "未找到对应显示器",
                 ),
                 TargetIn::Region { rect, .. } => (
-                    (rect.w > 0 && rect.h > 0).then_some((rect.w, rect.h)),
+                    (rect.w > 0 && rect.h > 0)
+                        .then_some((rect.w, rect.h))
+                        .ok_or_else(|| "区域尺寸无效".to_string()),
                     route::REGION_MIN_AXIS,
-                    "区域尺寸无效",
                 ),
             };
-            let Some((sw, sh)) = src else {
-                return PlannedSizeOut {
-                    status: "unavailable",
-                    source: None,
-                    output: None,
-                    reason: Some(missing_reason.to_string()),
-                };
+            let (sw, sh) = match src {
+                Ok(v) => v,
+                Err(reason) => {
+                    return PlannedSizeOut {
+                        status: "unavailable",
+                        source: None,
+                        output: None,
+                        reason: Some(reason),
+                    };
+                }
             };
             match route::compute_output_size(sw, sh, cap, min_axis) {
                 Ok((ow, oh)) => PlannedSizeOut {
@@ -2638,6 +2647,13 @@ fn route_target(target: &TargetIn) -> Result<route::RouteTarget, String> {
                 Ok(route::RouteTarget::Window { hwnd: *hwnd })
             }
         }
+        TargetIn::Viewport { hwnd } => {
+            if *hwnd == 0 {
+                Err(invalid("E_TARGET_LOST", "target.hwnd 不得为 0"))
+            } else {
+                Ok(route::RouteTarget::Viewport { hwnd: *hwnd })
+            }
+        }
         TargetIn::Monitor { index } => Ok(route::RouteTarget::Monitor { index: *index }),
         TargetIn::Region {
             display_device,
@@ -2678,6 +2694,10 @@ fn shot_target(target: &TargetIn) -> Result<ShotTarget, String> {
                 Ok(ShotTarget::Window { hwnd: *hwnd })
             }
         }
+        TargetIn::Viewport { .. } => Err(invalid(
+            "E_INVALID_REQUEST",
+            "截图不支持 viewport 目标，请使用窗口或区域截图",
+        )),
         TargetIn::Monitor { index } => Ok(ShotTarget::Monitor { index: *index }),
         TargetIn::Region { rect, .. } => {
             if rect.w == 0 || rect.h == 0 {
@@ -5310,13 +5330,13 @@ mod tests {
                     },
                 },
             ];
-            let res = plan_video_sizes_with(&targets, route::ResolutionCap::Max1280, &mons, |h| {
-                if h == 100 {
-                    Some((1080, 1920))
-                } else {
-                    None
-                }
-            });
+            let res = plan_video_sizes_with(
+                &targets,
+                route::ResolutionCap::Max1280,
+                &mons,
+                |h| if h == 100 { Some((1080, 1920)) } else { None },
+                |_| Err("未使用".into()),
+            );
             assert_eq!(res[0].status, "ok");
             assert_eq!(res[0].output, Some(SizeInOut { w: 720, h: 1280 }));
             assert_eq!(res[1].status, "unavailable");
@@ -5328,6 +5348,45 @@ mod tests {
             // 3000×64 在 ≤1280 档输出短轴 < 64，拒绝该档（P1）
             assert_eq!(res[4].status, "unsupported");
             assert!(res[4].output.is_none());
+        }
+
+        #[test]
+        fn unit_008b_viewport_dto_and_plan_matrix() {
+            let parsed: TargetIn =
+                serde_json::from_str(r#"{"kind":"viewport","hwnd":66052}"#).unwrap();
+            assert_eq!(parsed, TargetIn::Viewport { hwnd: 66052 });
+            assert_eq!(
+                route_target(&parsed).unwrap(),
+                route::RouteTarget::Viewport { hwnd: 66052 }
+            );
+            assert!(route_target(&TargetIn::Viewport { hwnd: 0 }).is_err());
+
+            let targets = vec![
+                TargetIn::Viewport { hwnd: 10 },
+                TargetIn::Viewport { hwnd: 20 },
+            ];
+            let res = plan_video_sizes_with(
+                &targets,
+                route::ResolutionCap::Original,
+                &[],
+                |_| None,
+                |h| {
+                    if h == 10 {
+                        Ok((1877, 1917))
+                    } else {
+                        Err("未检测到可见网页内容区".into())
+                    }
+                },
+            );
+            assert_eq!(res[0].status, "ok");
+            assert_eq!(res[0].source, Some(SizeInOut { w: 1877, h: 1917 }));
+            assert_eq!(res[0].output, Some(SizeInOut { w: 1876, h: 1916 }));
+            assert_eq!(res[1].status, "unavailable");
+            assert!(res[1]
+                .reason
+                .as_deref()
+                .unwrap_or("")
+                .contains("网页内容区"));
         }
     }
 }

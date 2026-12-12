@@ -123,17 +123,19 @@ impl LatestFrame {
     }
 }
 
-/// 区域捕获配置（显示器帧内精确奇数裁剪 + 失效闩锁）。
+/// 区域/网页内容区捕获配置（帧内精确奇数裁剪 + 失效闩锁）。
 #[derive(Clone, Debug)]
 pub struct RegionCapture {
     pub crop: RegionCrop,
     pub full_width: u32,
     pub full_height: u32,
     pub loss: CaptureLossLatch,
+    /// true = 008-B 网页内容区（失效码 `E_VIEWPORT_CHANGED`）；false = 桌面区域（`E_TARGET_LOST`）。
+    pub viewport_mode: bool,
 }
 
-/// 单路流启动选项（窗口/显示器/区域共用）。
-#[derive(Clone, Debug)]
+/// 单路流启动选项（窗口/显示器/区域/网页内容区共用）。
+#[derive(Clone)]
 pub struct StreamOptions {
     pub cap: ResolutionCap,
     pub fps: u32,
@@ -142,6 +144,8 @@ pub struct StreamOptions {
     pub latest: Arc<LatestFrame>,
     pub stop_cause: CaptureStopCause,
     pub region: Option<RegionCapture>,
+    /// 008-B 可选运行期布局守卫（约每 500ms 执行一次；返回 Err 即停路保留）。
+    pub runtime_guard: Option<Arc<dyn Fn() -> Result<(), String> + Send + Sync>>,
 }
 
 /// 原生 WGC 会话控制句柄（支持等待首帧权威、查询结束、协作停止与 join）。
@@ -310,8 +314,41 @@ pub fn start_region_stream_hmonitor(
         full_width,
         full_height,
         loss,
+        viewport_mode: false,
     });
     start_monitor_stream_hmonitor(hmonitor, opts)
+}
+
+/// 008-B：基于窗口 WGC 流按窗口相对物理裁剪启动网页内容区捕获（窗口移动自动跟随，缩放/布局变化停路保留）。
+pub fn start_viewport_stream(
+    hwnd: u64,
+    full_width: u32,
+    full_height: u32,
+    crop: RegionCrop,
+    mut opts: StreamOptions,
+    loss: CaptureLossLatch,
+) -> Result<StreamControl, StreamStartError> {
+    if full_width < 2 || full_height < 2 {
+        return Err(StreamStartError::TargetInvalid {
+            detail: format!("窗口尺寸无效：{full_width}×{full_height}"),
+        });
+    }
+    if let Err(e) = crop.validate_for_frame(full_width, full_height) {
+        return Err(StreamStartError::TargetInvalid { detail: e });
+    }
+    if let Err(e) = compute_output_size(crop.width(), crop.height(), opts.cap, REGION_MIN_AXIS) {
+        return Err(StreamStartError::AspectUnsupported {
+            detail: e.to_string(),
+        });
+    }
+    opts.region = Some(RegionCapture {
+        crop,
+        full_width,
+        full_height,
+        loss,
+        viewport_mode: true,
+    });
+    start_window_stream(hwnd, opts)
 }
 
 /// 进程级 MTA 保活（一次性 `CoIncrementMTAUsage`，永不递减；防 windows-rs FactoryCache AV）。
@@ -343,6 +380,7 @@ struct PumpState {
     converter: Option<SourceAspectConverter>,
     recovery: Option<RecoveryEpisode>,
     ready_tx: Option<mpsc::Sender<Result<FrozenGeometry, StreamStartError>>>,
+    last_guard_check: Instant,
     thread_id: u32,
     stopped: bool,
 }
@@ -470,8 +508,23 @@ impl PumpState {
             if let Err(reason) =
                 validate_region_frame(&region.crop, region.full_width, region.full_height, cw, ch)
             {
-                self.latch_and_stop("E_TARGET_LOST", reason);
+                let code = if region.viewport_mode {
+                    "E_VIEWPORT_CHANGED"
+                } else {
+                    "E_TARGET_LOST"
+                };
+                self.latch_and_stop(code, reason);
                 return;
+            }
+            if let Some(guard) = &self.opts.runtime_guard {
+                let now = Instant::now();
+                if now.duration_since(self.last_guard_check) >= Duration::from_millis(500) {
+                    self.last_guard_check = now;
+                    if let Err(reason) = guard() {
+                        self.latch_and_stop("E_VIEWPORT_CHANGED", reason);
+                        return;
+                    }
+                }
             }
         } else {
             // AC-5：源比例变化 → 停该路保留有效内容
@@ -685,6 +738,7 @@ fn spawn_native_stream(
                     converter: None,
                     recovery: None,
                     ready_tx: Some(ready_tx),
+                    last_guard_check: Instant::now(),
                     thread_id,
                     stopped: false,
                 }));

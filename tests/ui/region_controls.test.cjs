@@ -1166,6 +1166,32 @@ console.log('── D. 009B AC-7/8/9 选区取消/清除/重选保留 ──');
     !/#btn-region-record[\s\S]{0,300}state\.regionTarget = null/.test(appSrc)
     && !/listenRegionRecordCancelled[\s\S]{0,260}state\.regionTarget = null/.test(appSrc));
 }
+
+// ── E. 008-B 网页内容区显式切换与 DTO 断言 ──
+console.log('── E. 008-B 网页内容区（viewport）切换与 DTO ──');
+{
+  check('[E/008B AC-7] app.js 含显式 整窗 / 网页内容区 切换按钮且默认 window',
+    /data-win-mode="window">整窗</.test(appSrc)
+    && /data-win-mode="viewport">网页内容区</.test(appSrc)
+    && /windowModeOf\(hwnd\)[\s\S]{0,120}\? 'viewport' : 'window'/.test(appSrc));
+  const { app } = loadApp();
+  primeScene(app, { withRegion: false });
+  app.state.windows = [{ hwnd: 77001, title: 'Chrome Demo', app_name: 'Chrome', process_name: 'chrome.exe', pid: 4321, created_at_unix_ms: 100 }];
+  app.state.selected = new Set(['window:77001']);
+  const planWin = app.buildStartPlan();
+  check('[E/008B AC-7/8] 默认窗口目标 DTO 为 kind=window 且不携带 region_options',
+    planWin.dto.length === 1
+    && planWin.dto[0].target.kind === 'window'
+    && planWin.dto[0].region_options === undefined);
+  app.state.windowModes.set(77001, 'viewport');
+  const planVp = app.buildStartPlan();
+  check('[E/008B AC-7/8] 切换网页内容区后 DTO 为 kind=viewport 且不携带 region_options',
+    planVp.dto.length === 1
+    && planVp.dto[0].target.kind === 'viewport'
+    && planVp.dto[0].target.hwnd === 77001
+    && planVp.dto[0].region_options === undefined
+    && /网页内容区/.test(planVp.dto[0]._ui_label));
+}
 }
 
 main().then(() => {

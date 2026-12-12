@@ -90,6 +90,7 @@ const state = {
   targetTab: 'windows',
   search: '',
   selected: new Set(),       // 'monitor:0' | 'window:66050'
+  windowModes: new Map(),    // 008-B：hwnd -> 'window' | 'viewport'（默认 'window'）
   regionTarget: null,        // M18：{display_device, rect, display{device_name,device_path}}
   regionRequestId: null,     // M18b：当前 record overlay 的 request_id（stale 事件过滤）
   regionAudio: {             // M18/REQ-23：区域独立音源勾选（不重用显示器分支）
@@ -310,17 +311,30 @@ function updateTargetList() {
   bindTargetRows(list);
 }
 
+function windowModeOf(hwnd) {
+  return state.windowModes.get(Number(hwnd)) === 'viewport' ? 'viewport' : 'window';
+}
+
 function targetRow(t, tag, meta) {
   const key = targetKey(t);
   const name = t.hwnd !== undefined ? t.title : `${t.name}`;
   const icon = t.hwnd !== undefined ? ICONS.window : ICONS.monitor;
+  const selected = state.selected.has(key);
+  const mode = t.hwnd !== undefined ? windowModeOf(t.hwnd) : 'window';
+  const modeToggle = (t.hwnd !== undefined && selected)
+    ? `<span class="win-mode-toggle" data-hwnd="${t.hwnd}">
+        <button type="button" class="btn-xs ${mode === 'window' ? 'active' : ''}" data-win-mode="window">整窗</button>
+        <button type="button" class="btn-xs ${mode === 'viewport' ? 'active' : ''}" data-win-mode="viewport">网页内容区</button>
+      </span>`
+    : '';
   return `
-    <div class="tgt-row ${state.selected.has(key) ? 'selected' : ''}" data-key="${key}">
+    <div class="tgt-row ${selected ? 'selected' : ''}" data-key="${key}">
       <span class="icon">${icon}</span>
       <span class="main">
         <span class="name">${esc(name)}</span>
         <span class="meta">${meta}</span>
       </span>
+      ${modeToggle}
       ${tag ? `<span class="tag">${esc(tag)}</span>` : ''}
     </div>`;
 }
@@ -330,9 +344,22 @@ function bindTargetRows(body) {
     row.addEventListener('click', () => {
       const key = row.dataset.key;
       state.selected.has(key) ? state.selected.delete(key) : state.selected.add(key);
-      row.classList.toggle('selected');
+      updateTargetList();
       renderStartBar();
       renderConfig(); // 隔离模式下「显示器目标」音源默认值随目标类型变化
+    });
+  });
+  $$('.win-mode-toggle button', body).forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const hwnd = Number(btn.parentElement.dataset.hwnd);
+      const next = btn.dataset.winMode === 'viewport' ? 'viewport' : 'window';
+      if (windowModeOf(hwnd) === next) return;
+      state.windowModes.set(hwnd, next);
+      if (typeof resetStartConfirm === 'function') resetStartConfirm();
+      updateTargetList();
+      renderStartBar();
+      renderConfig();
     });
   });
 }
@@ -802,7 +829,10 @@ function buildStartPlan() {
   const rawTargets = [];
   const routeCfgs = [...state.selected].map((key) => {
     const t = findTarget(key);
-    const target = t.hwnd !== undefined ? { kind: 'window', hwnd: t.hwnd } : { kind: 'monitor', index: t.index };
+    const isViewport = t.hwnd !== undefined && windowModeOf(t.hwnd) === 'viewport';
+    const target = t.hwnd !== undefined
+      ? { kind: isViewport ? 'viewport' : 'window', hwnd: t.hwnd }
+      : { kind: 'monitor', index: t.index };
     rawTargets.push(target);
     const audio = buildAudioPlan(t);
     return {
@@ -810,7 +840,9 @@ function buildStartPlan() {
       video: { resolution_cap: state.cfg.resolutionCap, fps: state.cfg.fps, cursor: state.cfg.cursor },
       audio: { mode: audio.mode, sources: audio.sources },
       output_dir: outDir,
-      _ui_label: t.hwnd !== undefined ? t.app_name : `显示器${t.index + 1} · ${t.name}`,
+      _ui_label: t.hwnd !== undefined
+        ? (isViewport ? `${t.app_name} · 网页内容区` : t.app_name)
+        : `显示器${t.index + 1} · ${t.name}`,
       _ui_track_labels: audio.labels,
     };
   });

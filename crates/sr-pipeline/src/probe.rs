@@ -207,6 +207,7 @@ fn probe_wgc() -> LayerReport {
             latest: LatestFrame::new(),
             stop_cause: CaptureStopCause::new(),
             region: None,
+            runtime_guard: None,
         },
     ) {
         Ok(control) => {

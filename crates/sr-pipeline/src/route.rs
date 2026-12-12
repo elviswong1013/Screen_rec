@@ -124,6 +124,10 @@ pub enum RouteTarget {
     Window {
         hwnd: u64,
     },
+    /// 008-B：浏览器可见网页内容区（经纯 UIA 解析窗口内相对裁剪，移动跟随、缩放/布局变化停路保留）。
+    Viewport {
+        hwnd: u64,
+    },
     Monitor {
         index: u32,
     },
@@ -150,7 +154,9 @@ pub enum VideoQuality {
 pub fn effective_video_quality(target: &RouteTarget, requested: VideoQuality) -> VideoQuality {
     match target {
         RouteTarget::Region { .. } => requested,
-        RouteTarget::Window { .. } | RouteTarget::Monitor { .. } => VideoQuality::Hd,
+        RouteTarget::Window { .. } | RouteTarget::Viewport { .. } | RouteTarget::Monitor { .. } => {
+            VideoQuality::Hd
+        }
     }
 }
 
@@ -1742,6 +1748,14 @@ fn audio_only_writer(
 
 enum StreamKind {
     Window(u64),
+    WindowViewport {
+        hwnd: u64,
+        crop: RegionCrop,
+        full_width: u32,
+        full_height: u32,
+        loss: CaptureLossLatch,
+        guard: Arc<dyn Fn() -> Result<(), String> + Send + Sync>,
+    },
     Monitor(isize),
     MonitorRegion {
         hmonitor: isize,
@@ -2097,6 +2111,43 @@ fn prepare_and_capture_first_frame(
                 crate::naming::output_target_name(&title, u64::from(seq), include_window_title);
             (StreamKind::Window(*hwnd), name)
         }
+        RouteTarget::Viewport { hwnd } => {
+            let g = sr_enum::viewport::resolve_browser_viewport(*hwnd)
+                .map_err(|detail| RouteError::TargetInvalid { detail })?;
+            let crop = RegionCrop::new(g.rel_x, g.rel_y, g.rel_x + g.width, g.rel_y + g.height)
+                .map_err(|detail| RouteError::TargetInvalid { detail })?;
+            let loss = CaptureLossLatch::new();
+            let target_hwnd = *hwnd;
+            let guard: Arc<dyn Fn() -> Result<(), String> + Send + Sync> = Arc::new(move || {
+                let cur = sr_enum::viewport::resolve_browser_viewport(target_hwnd)
+                    .map_err(|e| format!("网页内容区已失效，已停止该路并保留已录内容：{e}"))?;
+                let drifted = cur.rel_x.abs_diff(g.rel_x) > 1
+                    || cur.rel_y.abs_diff(g.rel_y) > 1
+                    || cur.width.abs_diff(g.width) > 1
+                    || cur.height.abs_diff(g.height) > 1;
+                if drifted {
+                    return Err(format!(
+                        "网页内容区布局或尺寸已变化（冻结 {}×{}，当前 {}×{}），已停止该路并保留已录内容",
+                        g.width, g.height, cur.width, cur.height
+                    ));
+                }
+                Ok(())
+            });
+            let title = window_title(*hwnd);
+            let name =
+                crate::naming::output_target_name(&title, u64::from(seq), include_window_title);
+            (
+                StreamKind::WindowViewport {
+                    hwnd: *hwnd,
+                    crop,
+                    full_width: g.frame_width,
+                    full_height: g.frame_height,
+                    loss,
+                    guard,
+                },
+                format!("{name}_viewport"),
+            )
+        }
         RouteTarget::Monitor { index } => {
             let monitors =
                 sr_enum::monitors::list_monitors().map_err(|e| RouteError::TargetInvalid {
@@ -2191,7 +2242,7 @@ fn prepare_and_capture_first_frame(
 
     let latest = LatestFrame::new();
     let stop_cause = CaptureStopCause::new();
-    let stream_opts = StreamOptions {
+    let mut stream_opts = StreamOptions {
         cap: video.resolution_cap,
         fps: video.fps,
         cursor: video.cursor,
@@ -2199,9 +2250,28 @@ fn prepare_and_capture_first_frame(
         latest: latest.clone(),
         stop_cause: stop_cause.clone(),
         region: None,
+        runtime_guard: None,
     };
     let control = match &stream_kind {
         StreamKind::Window(hwnd) => wgc::start_window_stream(*hwnd, stream_opts),
+        StreamKind::WindowViewport {
+            hwnd,
+            crop,
+            full_width,
+            full_height,
+            loss,
+            guard,
+        } => {
+            stream_opts.runtime_guard = Some(Arc::clone(guard));
+            wgc::start_viewport_stream(
+                *hwnd,
+                *full_width,
+                *full_height,
+                *crop,
+                stream_opts,
+                loss.clone(),
+            )
+        }
         StreamKind::Monitor(hmonitor) => wgc::start_monitor_stream_hmonitor(*hmonitor, stream_opts),
         StreamKind::MonitorRegion {
             hmonitor,
@@ -2481,7 +2551,7 @@ fn launch_prepared_route(
     });
 
     let target_hwnd = match &stream_kind {
-        StreamKind::Window(hwnd) => Some(*hwnd),
+        StreamKind::Window(hwnd) | StreamKind::WindowViewport { hwnd, .. } => Some(*hwnd),
         StreamKind::Monitor(_) | StreamKind::MonitorRegion { .. } => None,
     };
 

@@ -447,6 +447,13 @@ function makeMock() {
         if (t.kind === 'region') {
           return calc(t.rect?.w || 0, t.rect?.h || 0, 64);
         }
+        if (t.kind === 'viewport') {
+          const w = windows.find((x) => x.hwnd === t.hwnd);
+          if (!w || !/chrome|edge/i.test(`${w.app_name} ${w.process_name}`)) {
+            return { status: 'unavailable', reason: '未检测到可见网页内容区（请确认目标为受支持的浏览器窗口且未最小化）' };
+          }
+          return calc(1580, 770, 64);
+        }
         return calc(1600, 900, 2);
       });
     },

@@ -1,5 +1,5 @@
 param(
-    [ValidateSet("A", "B1", "B2", "B3")]
+    [ValidateSet("A", "B1", "B2", "B3", "V")]
     [string]$Batch = "A"
 )
 
@@ -50,6 +50,7 @@ switch ($Batch) {
     }
     "B2" { if (-not (Invoke-Step "B2 region cursor pixels" @("test","-p","sr-itests","--test","region_video","it_region_cursor_pixels_on_off","--","--ignored","--nocapture"))) { $failed++ } }
     "B3" { if (-not (Invoke-Step "B3 desktop GUI" @("run","-p","screen-rec"))) { $failed++ } }
+    "V"  { if (-not (Invoke-Step "V 008-B Chrome viewport L2" @("test","-p","sr-itests","--test","viewport_008b","--","--ignored","--nocapture"))) { $failed++ } }
 }
 
 if ($failed -gt 0) { exit 1 }
