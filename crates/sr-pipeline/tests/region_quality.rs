@@ -147,19 +147,33 @@ fn unit_non_region_quality_pinned_hd_at_core() {
         "区域路用请求档位 hd"
     );
     let window = RouteTarget::Window { hwnd: 66052 };
-    for requested in [VideoQuality::Standard, VideoQuality::High, VideoQuality::Hd] {
+    for requested in [
+        VideoQuality::Standard,
+        VideoQuality::Hd,
+        VideoQuality::High,
+        VideoQuality::Ultra,
+        VideoQuality::Extreme,
+        VideoQuality::Max,
+    ] {
         assert_eq!(
             effective_video_quality(&window, requested),
-            VideoQuality::Hd,
-            "REQ-8：窗口目标必须钉 Hd/12M（请求 {requested:?} 不得改变画质）"
+            requested,
+            "窗口目标应尊重请求画质 {requested:?}"
         );
     }
     let monitor = RouteTarget::Monitor { index: 0 };
-    for requested in [VideoQuality::Standard, VideoQuality::High, VideoQuality::Hd] {
+    for requested in [
+        VideoQuality::Standard,
+        VideoQuality::Hd,
+        VideoQuality::High,
+        VideoQuality::Ultra,
+        VideoQuality::Extreme,
+        VideoQuality::Max,
+    ] {
         assert_eq!(
             effective_video_quality(&monitor, requested),
-            VideoQuality::Hd,
-            "REQ-8：显示器目标必须钉 Hd/12M（请求 {requested:?} 不得改变画质）"
+            requested,
+            "显示器目标应尊重请求画质 {requested:?}"
         );
     }
 }

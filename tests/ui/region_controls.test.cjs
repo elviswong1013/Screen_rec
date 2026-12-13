@@ -1034,9 +1034,12 @@ async function runBrowserPart() {
         { value: 'standard', text: '标准（6Mbps）' },
         { value: 'hd', text: '高清（12Mbps）' },
         { value: 'high', text: '高质量（20Mbps）' },
+        { value: 'ultra', text: '超高（35Mbps）' },
+        { value: 'extreme', text: '极致（50Mbps）' },
+        { value: 'max', text: '旗舰（80Mbps）' },
       ];
-      const same = opts.length === 3 && want.every((w, i) => opts[i].value === w.value && opts[i].text === w.text);
-      check('[C/REQ-1] 画质下拉选项=standard/hd/high（标准（6 Mbps）/高清（12 Mbps）/高质量（20 Mbps））',
+      const same = opts.length === 6 && want.every((w, i) => opts[i].value === w.value && opts[i].text === w.text);
+      check('[C/REQ-1] 画质下拉选项=standard/hd/high/ultra/extreme/max（6/12/20/35/50/80 Mbps）',
         same, JSON.stringify(opts));
 
       // C5 设计文案（designer §3.5）
@@ -1118,7 +1121,7 @@ async function runBrowserPart() {
     } else {
       const why = regionReady ? '区域控件未渲染' : '区域目标注入失败';
       for (const name of [
-        '[C/REQ-1] 画质下拉选项=standard/hd/high（标准（6 Mbps）/高清（12 Mbps）/高质量（20 Mbps））',
+        '[C/REQ-1] 画质下拉选项=standard/hd/high/ultra/extreme/max（6/12/20/35/50/80 Mbps）',
         '[C/REQ-1/4/3] 设计文案：画质/边框/光标提示（帧率单独设置/不拦截鼠标/不影响桌面鼠标）',
         '[C/REQ-3] 区域在场仍唯一光标开关（不添加区域专用 cursor 复选框）',
         '[C/REQ-9] 开始摘要含区域尺寸/高清/范围边框：关/光标：开',
@@ -1184,13 +1187,18 @@ console.log('── E. 008-B 网页内容区（viewport）切换与 DTO ──')
     && planWin.dto[0].target.kind === 'window'
     && planWin.dto[0].region_options === undefined);
   app.state.windowModes.set(77001, 'viewport');
+  app.state.cfg.videoQuality = 'max';
   const planVp = app.buildStartPlan();
-  check('[E/008B AC-7/8] 切换网页内容区后 DTO 为 kind=viewport 且不携带 region_options',
+  check('[E/008B AC-7/8] 切换网页内容区后 DTO 为 kind=viewport 且透传 video.quality（不携带 region_options）',
     planVp.dto.length === 1
     && planVp.dto[0].target.kind === 'viewport'
     && planVp.dto[0].target.hwnd === 77001
+    && planVp.dto[0].video.quality === 'max'
     && planVp.dto[0].region_options === undefined
     && /网页内容区/.test(planVp.dto[0]._ui_label));
+  check('[E/008B UI] 窗口列表标注 Chrome/Edge 支持网页内容区且含共享视频画质下拉 #cfg-video-quality',
+    /isViewportBrowser\(w\)[\s\S]{0,120}支持网页内容区/.test(appSrc)
+    && /id="cfg-video-quality"/.test(appSrc));
 }
 }
 

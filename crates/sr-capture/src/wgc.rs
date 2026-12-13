@@ -49,6 +49,17 @@ use crate::region::{validate_region_frame, CaptureLossLatch, RegionCrop};
 /// WGC SystemRelativeTime 为 TimeSpan（100ns 单位，QPC 域）。
 pub const WGC_TICKS_PER_SEC: i64 = 10_000_000;
 
+/// Windows 11 系统 WGC 黄色边框偏好（默认 true；false 时调用 `SetIsBorderRequired(false)`，旧系统安全忽略）。
+static WGC_BORDER_REQUIRED: AtomicBool = AtomicBool::new(true);
+
+pub fn set_border_required(required: bool) {
+    WGC_BORDER_REQUIRED.store(required, Ordering::Release);
+}
+
+pub fn border_required() -> bool {
+    WGC_BORDER_REQUIRED.load(Ordering::Acquire)
+}
+
 /// 会话启动错误（产品层映射：ConsentDenied→E_CONSENT_DENIED；TargetInvalid→E_TARGET_LOST 等）。
 #[derive(Clone, Debug)]
 pub enum StreamStartError {
@@ -378,6 +389,7 @@ struct PumpState {
     opts: StreamOptions,
     frozen: Option<FrozenGeometry>,
     converter: Option<SourceAspectConverter>,
+    scratch: Vec<u8>,
     recovery: Option<RecoveryEpisode>,
     ready_tx: Option<mpsc::Sender<Result<FrozenGeometry, StreamStartError>>>,
     last_guard_check: Instant,
@@ -485,7 +497,10 @@ impl PumpState {
             };
 
             let mut conv = SourceAspectConverter::new(out_w, out_h);
-            if !self.readback_and_publish(frame, &mut conv) {
+            let mut scratch = std::mem::take(&mut self.scratch);
+            let ok = self.readback_and_publish(frame, &mut conv, &mut scratch);
+            self.scratch = scratch;
+            if !ok {
                 return; // 首帧读图偶发失败，等下一帧
             }
             let geom = FrozenGeometry {
@@ -601,7 +616,9 @@ impl PumpState {
         }
 
         let mut conv = self.converter.take().expect("converter 必然存在");
-        let ok = self.readback_and_publish(frame, &mut conv);
+        let mut scratch = std::mem::take(&mut self.scratch);
+        let ok = self.readback_and_publish(frame, &mut conv, &mut scratch);
+        self.scratch = scratch;
         self.converter = Some(conv);
 
         if ok {
@@ -623,6 +640,7 @@ impl PumpState {
         &self,
         wgc_frame: windows::Graphics::Capture::Direct3D11CaptureFrame,
         conv: &mut SourceAspectConverter,
+        scratch: &mut Vec<u8>,
     ) -> bool {
         let surface = match wgc_frame.Surface() {
             Ok(s) => s,
@@ -650,7 +668,6 @@ impl PumpState {
             windows_capture::settings::ColorFormat::Bgra8,
             None,
         );
-        let mut scratch = Vec::new();
         if let Some(region) = &self.opts.region {
             let buf = match wrapped.buffer_crop(
                 region.crop.start_x,
@@ -662,7 +679,7 @@ impl PumpState {
                 Err(_) => return false,
             };
             let (w, h) = (buf.width(), buf.height());
-            let compact = buf.as_nopadding_buffer(&mut scratch);
+            let compact = buf.as_nopadding_buffer(scratch);
             let nv12 = conv.convert(compact, w, h);
             self.opts.latest.set(nv12);
         } else {
@@ -671,7 +688,7 @@ impl PumpState {
                 Err(_) => return false,
             };
             let (w, h) = (buf.width(), buf.height());
-            let compact = buf.as_nopadding_buffer(&mut scratch);
+            let compact = buf.as_nopadding_buffer(scratch);
             let nv12 = conv.convert(compact, w, h);
             self.opts.latest.set(nv12);
         }
@@ -726,6 +743,7 @@ fn spawn_native_stream(
                     .CreateCaptureSession(&item)
                     .map_err(|e| map_winrt_err("CreateCaptureSession", e))?;
                 let _ = session.SetIsCursorCaptureEnabled(opts.cursor);
+                let _ = session.SetIsBorderRequired(border_required());
 
                 let pump = Arc::new(Mutex::new(PumpState {
                     d3d_device,
@@ -736,6 +754,7 @@ fn spawn_native_stream(
                     opts,
                     frozen: None,
                     converter: None,
+                    scratch: Vec::new(),
                     recovery: None,
                     ready_tx: Some(ready_tx),
                     last_guard_check: Instant::now(),

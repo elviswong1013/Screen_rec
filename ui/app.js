@@ -100,6 +100,7 @@ const state = {
   recordMode: 'screen',      // 'screen' | 'audio'
   cfg: {
     resolutionCap: 'original', fps: 30, cursor: true,
+    videoQuality: 'hd',
     regionQuality: 'hd', regionShowBorder: false,
     audioMode: 'isolated',
     srcSystem: true, srcMic: false, srcApps: new Set(),
@@ -284,11 +285,19 @@ function renderLeftPanel() {
   updateTargetList();
 }
 
+function isViewportBrowser(w) {
+  return /^(chrome|msedge)\.exe$/i.test(w?.process_name || '');
+}
+
 function updateTargetList() {
   const q = state.search.trim().toLowerCase();
   const winRows = state.windows
     .filter((w) => !q || w.title.toLowerCase().includes(q) || w.app_name.toLowerCase().includes(q) || w.process_name.toLowerCase().includes(q))
-    .map((w) => targetRow(w, `PID ${w.pid}`, `${esc(w.app_name)} · ${esc(w.process_name)}`));
+    .map((w) => targetRow(
+      w,
+      `PID ${w.pid}`,
+      `${esc(w.app_name)} · ${esc(w.process_name)}${isViewportBrowser(w) ? ' · 支持网页内容区' : ''}`,
+    ));
   const monRows = state.monitors.map((m) =>
     targetRow(m, m.primary ? '主显示器' : '', `${m.width}×${m.height} · 位置 (${m.x}, ${m.y})`));
 
@@ -367,7 +376,26 @@ function bindTargetRows(body) {
 // ---------------------------------------------------------------------------
 // 录制视图 — 配置面板（右栏）
 // ---------------------------------------------------------------------------
-const REGION_QUALITY_LABEL = { standard: '标准', hd: '高清', high: '高质量' };
+const QUALITY_OPTIONS = [
+  ['standard', '标准（6 Mbps）'],
+  ['hd', '高清（12 Mbps）'],
+  ['high', '高质量（20 Mbps）'],
+  ['ultra', '超高（35 Mbps）'],
+  ['extreme', '极致（50 Mbps）'],
+  ['max', '旗舰（80 Mbps）'],
+];
+const qualityOptionsHtml = (selected) => QUALITY_OPTIONS
+  .map(([val, label]) => `<option value="${val}" ${selected === val ? 'selected' : ''}>${label}</option>`)
+  .join('');
+
+const REGION_QUALITY_LABEL = {
+  standard: '标准',
+  hd: '高清',
+  high: '高质量',
+  ultra: '超高',
+  extreme: '极致',
+  max: '旗舰',
+};
 
 function renderConfig() {
   const panel = $('#config-panel');
@@ -457,6 +485,11 @@ function renderConfig() {
         </select>
       </div>
     </div>
+    ${(hasWindowTarget || hasMonitorTarget) ? `
+      <div class="field">
+        <label for="cfg-video-quality">视频画质（窗口 / 网页内容区 / 显示器）</label>
+        <select id="cfg-video-quality">${qualityOptionsHtml(cfg.videoQuality || 'hd')}</select>
+      </div>` : ''}
     ${hasRegionTarget ? `
       <div class="hint" style="margin:-4px 0 8px;display:flex;align-items:center;justify-content:space-between;gap:8px;">
         <span>已确认区域：${state.regionTarget.rect.w} × ${state.regionTarget.rect.h} 物理像素；按上方输出分辨率档位等比缩小（不放大、不补黑边）。</span>
@@ -464,11 +497,7 @@ function renderConfig() {
       </div>
       <div class="field">
         <label for="cfg-region-quality">区域画质</label>
-        <select id="cfg-region-quality">
-          <option value="standard" ${cfg.regionQuality === 'standard' ? 'selected' : ''}>标准（6 Mbps）</option>
-          <option value="hd" ${cfg.regionQuality === 'hd' ? 'selected' : ''}>高清（12 Mbps）</option>
-          <option value="high" ${cfg.regionQuality === 'high' ? 'selected' : ''}>高质量（20 Mbps）</option>
-        </select>
+        <select id="cfg-region-quality">${qualityOptionsHtml(cfg.regionQuality)}</select>
         <div class="hint">只调整编码质量，不改变区域尺寸；帧率单独设置。</div>
       </div>` : ''}
     ${checkRow('cfg-cursor', '捕获光标', cfg.cursor)}
@@ -498,11 +527,21 @@ function renderConfig() {
   // 绑定
   $('#cfg-resolution').addEventListener('change', (e) => {
     cfg.resolutionCap = e.target.value;
+    persistQuickPref({ resolution_cap: cfg.resolutionCap });
     refreshSizePlan();
     renderStartBar();
   });
   $('#cfg-fps').addEventListener('change', (e) => { cfg.fps = Number(e.target.value); renderStartBar(); });
-  $('#cfg-region-quality')?.addEventListener('change', (e) => { cfg.regionQuality = e.target.value; renderStartBar(); });
+  $('#cfg-video-quality')?.addEventListener('change', (e) => {
+    cfg.videoQuality = e.target.value;
+    persistQuickPref({ video_quality: cfg.videoQuality });
+    renderStartBar();
+  });
+  $('#cfg-region-quality')?.addEventListener('change', (e) => {
+    cfg.regionQuality = e.target.value;
+    persistQuickPref({ region_quality: cfg.regionQuality });
+    renderStartBar();
+  });
   $('#btn-clear-region')?.addEventListener('click', () => clearRegionSelection());
   $('#cfg-outdir').addEventListener('input', (e) => { cfg.outputDir = e.target.value; renderStartBar(); });
   $$('input[name="audio-mode"]', panel).forEach((r) => r.addEventListener('change', () => {
@@ -837,7 +876,12 @@ function buildStartPlan() {
     const audio = buildAudioPlan(t);
     return {
       target,
-      video: { resolution_cap: state.cfg.resolutionCap, fps: state.cfg.fps, cursor: state.cfg.cursor },
+      video: {
+        resolution_cap: state.cfg.resolutionCap,
+        fps: state.cfg.fps,
+        cursor: state.cfg.cursor,
+        quality: state.cfg.videoQuality || 'hd',
+      },
       audio: { mode: audio.mode, sources: audio.sources },
       output_dir: outDir,
       _ui_label: t.hwnd !== undefined
@@ -1767,6 +1811,8 @@ function renderSettings() {
       </select>
     </div>
     <label class="check-row"><input type="checkbox" id="set-cursor" ${s.cursor ? 'checked' : ''} /><span>默认捕获光标</span></label>
+    <label class="check-row"><input type="checkbox" id="set-wgc-border" ${s.wgc_border !== false ? 'checked' : ''} /><span>显示 Windows 捕获黄框（Win11 可关闭）</span></label>
+    <div class="hint" style="margin:-6px 0 0 26px;">关闭后录制窗口/屏幕不显示系统黄色边框（仅 Windows 11 生效）；全局快捷键：Ctrl+Shift+R 一键开始/停止录制。</div>
     <label class="check-row"><input type="checkbox" id="set-keep-segments" ${s.keep_segments ? 'checked' : ''} /><span>保留原始分段（调试/排查用）</span></label>
     <div class="hint" style="margin:-6px 0 0 26px;">默认关闭：成品验证成功后自动清理 .screenrec_tmp 会话目录；录制失败时始终保留原段。</div>
     <label class="check-row"><input type="checkbox" id="set-window-title" ${s.include_window_title_in_filename ? 'checked' : ''} /><span>成品文件名包含窗口标题</span></label>
@@ -1789,6 +1835,7 @@ function renderSettings() {
       segment_secs: Math.max(1, Number($('#set-seg').value) || 5),
       keep_segments: $('#set-keep-segments').checked,
       include_window_title_in_filename: $('#set-window-title').checked,
+      wgc_border: $('#set-wgc-border').checked,
     };
     const msg = $('#settings-msg');
     try {
@@ -1940,12 +1987,25 @@ async function refreshSampleRates() {
   renderSampleRateNote();
 }
 
+function persistQuickPref(patch) {
+  if (!state.settings || !api?.setSettings) return;
+  enqueueSettingsWrite(async () => {
+    const base = await api.getSettings();
+    const next = { ...base, ...patch };
+    await api.setSettings(next);
+    state.settings = next;
+  }).catch(() => {});
+}
+
 function applySettingsDefaults() {
   const s = state.settings;
   if (!s) return;
   state.cfg.fps = s.fps;
   state.cfg.cursor = s.cursor;
   state.cfg.audioMode = s.default_audio_mode;
+  if (s.video_quality) state.cfg.videoQuality = s.video_quality;
+  if (s.region_quality) state.cfg.regionQuality = s.region_quality;
+  if (s.resolution_cap) state.cfg.resolutionCap = s.resolution_cap;
   if (!state.cfg.outputDir) state.cfg.outputDir = s.output_dir;
   if (!state.audioOnly.outputDir) state.audioOnly.outputDir = s.output_dir;
 }
@@ -2068,6 +2128,16 @@ async function init() {
   refreshTargets();
   // REQ-21 就绪顺序：主窗先建监听（就绪确认）再允许打开 record overlay。
   ensureRegionTargetListener().catch((e) => console.warn('[app] region_target_added 监听失败：', e));
+  // 全局快捷键（Ctrl+Shift+R）：有在录路由时全部停止，否则触发开始录制。
+  api.listenGlobalToggle?.(() => {
+    const hasRecording = [...state.routes.values()].some((r) => r.state === 'recording');
+    if (hasRecording) {
+      api.stopAll().catch((e) => toast('err', `全部停止失败：${e}`));
+    } else if (!state.starting) {
+      const btn = $('#btn-start');
+      if (btn && !btn.disabled) btn.click();
+    }
+  }).catch(() => {});
 
   // 录制模式切换
   $$('#mode-tabs button').forEach((b) => b.addEventListener('click', () => {

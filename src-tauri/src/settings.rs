@@ -148,6 +148,21 @@ pub struct Settings {
     /// 旧配置缺字段按 false 兼容，坏类型只降级本字段。
     #[serde(default, deserialize_with = "deserialize_lenient_bool")]
     pub recording_notice_ack: bool,
+    /// 窗口/网页内容区/显示器默认视频画质（standard/hd/high/ultra/extreme/max；默认 hd）。
+    #[serde(default = "default_quality")]
+    pub video_quality: String,
+    /// 区域默认画质（standard/hd/high/ultra/extreme/max；默认 hd）。
+    #[serde(default = "default_quality")]
+    pub region_quality: String,
+    /// 共享输出分辨率长边上限档位（original/3840/2560/1920/1280；默认 original）。
+    #[serde(default = "default_resolution_cap")]
+    pub resolution_cap: String,
+    /// Windows 11 系统 WGC 黄色边框开关（默认 true；false 隐藏系统黄框，旧系统自动忽略）。
+    #[serde(
+        default = "default_cursor",
+        deserialize_with = "deserialize_lenient_true"
+    )]
+    pub wgc_border: bool,
 }
 
 fn default_output_dir() -> String {
@@ -351,6 +366,38 @@ fn default_segment_secs() -> u32 {
     5
 }
 
+fn default_quality() -> String {
+    "hd".to_string()
+}
+
+fn default_resolution_cap() -> String {
+    "original".to_string()
+}
+
+fn normalize_quality(q: &str) -> String {
+    match q {
+        "standard" | "hd" | "high" | "ultra" | "extreme" | "max" => q.to_string(),
+        _ => default_quality(),
+    }
+}
+
+fn normalize_resolution_cap(cap: &str) -> String {
+    match cap {
+        "original" | "3840" | "2560" | "1920" | "1280" => cap.to_string(),
+        _ => default_resolution_cap(),
+    }
+}
+
+fn deserialize_lenient_true<'de, D>(deserializer: D) -> Result<bool, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(serde_json::Value::deserialize(deserializer)
+        .ok()
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true))
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Self {
@@ -366,14 +413,21 @@ impl Default for Settings {
             keep_segments: false,
             include_window_title_in_filename: false,
             recording_notice_ack: false,
+            video_quality: default_quality(),
+            region_quality: default_quality(),
+            resolution_cap: default_resolution_cap(),
+            wgc_border: true,
         }
     }
 }
 
 impl Settings {
-    /// REQ-1 归一化入口（磁盘加载与 `set_settings` 共用）：非法档位 → 48000。
+    /// REQ-1 归一化入口（磁盘加载与 `set_settings` 共用）：非法档位回落默认。
     pub fn normalize(&mut self) {
         self.audio_sample_rate = normalize_sample_rate(self.audio_sample_rate);
+        self.video_quality = normalize_quality(&self.video_quality);
+        self.region_quality = normalize_quality(&self.region_quality);
+        self.resolution_cap = normalize_resolution_cap(&self.resolution_cap);
     }
 
     /// 轻量校验（M1 最小：拒绝必然非法值；更严的取值域由后续里程碑按规格钉死）。
@@ -504,6 +558,10 @@ mod tests {
             recording_notice_ack: true,
             audio_sample_rate: 88_200,
             output_container: sr_pipeline::naming::OutputContainer::Mp4,
+            video_quality: "ultra".to_string(),
+            region_quality: "max".to_string(),
+            resolution_cap: "1920".to_string(),
+            wgc_border: false,
         };
         let json = serde_json::to_string(&s).expect("serialize");
         let back: Settings = serde_json::from_str(&json).expect("deserialize");

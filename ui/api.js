@@ -156,6 +156,7 @@ function makeReal() {
     // 主窗必须先完成监听再打开覆盖层（REQ-21 就绪顺序）。
     listenRegionTarget: (handler) => window.__TAURI__.event.listen('region_target_added', (event) => handler(event.payload)),
     listenRegionRecordCancelled: (handler) => window.__TAURI__.event.listen('region_record_cancelled', (event) => handler(event.payload)),
+    listenGlobalToggle: (handler) => window.__TAURI__.event.listen('global_toggle_recording', () => handler()),
     // mock 专属辅助在真实模式下的安全降级：
     recentRecordings: () => Promise.resolve([]),
   };
@@ -699,6 +700,9 @@ function makeMock() {
       const fn = (evt) => { if (evt && evt.event === 'region_record_cancelled') handler(evt); };
       listeners.add(fn);
       return () => listeners.delete(fn);
+    },
+    async listenGlobalToggle() {
+      return () => {};
     },
   };
 

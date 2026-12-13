@@ -73,8 +73,39 @@ pub(crate) fn persist_settings(
     settings.normalize();
     settings.validate()?;
     settings::save(dir, &settings).map_err(|e| format!("写入设置失败: {e}"))?;
+    sr_pipeline::route::set_wgc_border_required(settings.wgc_border);
     *state.0.lock().expect("settings lock") = settings;
     Ok(())
+}
+
+/// 全局快捷键（Ctrl+Shift+R 一键开始/停止录制；原生 RegisterHotKey，零新依赖）。
+fn spawn_global_hotkey(app: AppHandle) {
+    std::thread::Builder::new()
+        .name("sr-global-hotkey".into())
+        .spawn(move || {
+            use tauri::Emitter;
+            use windows::Win32::UI::Input::KeyboardAndMouse::{
+                RegisterHotKey, UnregisterHotKey, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT,
+            };
+            use windows::Win32::UI::WindowsAndMessaging::{GetMessageW, MSG, WM_HOTKEY};
+            const HK_ID: i32 = 0x5352;
+            const VK_R: u32 = 0x52;
+            unsafe {
+                if RegisterHotKey(None, HK_ID, MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT, VK_R)
+                    .is_err()
+                {
+                    return;
+                }
+                let mut msg = MSG::default();
+                while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+                    if msg.message == WM_HOTKEY && msg.wParam.0 as i32 == HK_ID {
+                        let _ = app.emit("global_toggle_recording", ());
+                    }
+                }
+                let _ = UnregisterHotKey(None, HK_ID);
+            }
+        })
+        .ok();
 }
 
 /// 显示并聚焦主窗口（单实例二次启动 / 托盘「显示」共用）。
@@ -329,7 +360,9 @@ pub fn run() {
             // 设置：启动即加载（缺失/损坏回退默认值并写回），供命令读写。
             let config_dir = app.path().app_local_data_dir()?;
             let initial = settings::load_or_default(&config_dir);
+            sr_pipeline::route::set_wgc_border_required(initial.wgc_border);
             app.manage(SettingsState(Mutex::new(initial)));
+            spawn_global_hotkey(app.handle().clone());
             // §3.3 命令层运行时状态（ChannelHub 快照 + 活动路由表 + 恢复扫描缓存）。
             app.manage(Arc::new(commands::CommandsState::new()));
             // M18/REQ-21：区域覆盖层上下文/代次（record 确认一次性交付）。

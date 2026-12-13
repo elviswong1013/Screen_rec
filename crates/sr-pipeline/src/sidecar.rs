@@ -123,6 +123,9 @@ fn video_encoder_args(encoder: &str, quality: crate::route::VideoQuality, fps: u
         crate::route::VideoQuality::Standard => "6M",
         crate::route::VideoQuality::Hd => "12M",
         crate::route::VideoQuality::High => "20M",
+        crate::route::VideoQuality::Ultra => "35M",
+        crate::route::VideoQuality::Extreme => "50M",
+        crate::route::VideoQuality::Max => "80M",
     };
     vec![
         "-c:v".into(),
@@ -660,6 +663,9 @@ mod region_quality_tests {
             (VideoQuality::Standard, "6M"),
             (VideoQuality::Hd, "12M"),
             (VideoQuality::High, "20M"),
+            (VideoQuality::Ultra, "35M"),
+            (VideoQuality::Extreme, "50M"),
+            (VideoQuality::Max, "80M"),
         ];
         for (quality, bitrate) in ladder {
             for fps in [30u32, 60] {

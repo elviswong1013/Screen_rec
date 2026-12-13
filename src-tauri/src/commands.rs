@@ -165,6 +165,9 @@ pub struct VideoCfgIn {
     /// 光标捕获开关（REQ-11：默认开）。
     #[serde(default = "default_cursor")]
     pub cursor: bool,
+    /// 可选视频画质档位（窗口/网页内容区/显示器可用；缺省 None → Hd 12M）。
+    #[serde(default)]
+    pub quality: Option<RegionQualityIn>,
 }
 
 fn default_cursor() -> bool {
@@ -202,6 +205,9 @@ pub enum RegionQualityIn {
     Hd,
     Standard,
     High,
+    Ultra,
+    Extreme,
+    Max,
 }
 
 /// 区域控制选项（007/REQ-3/4；仅 region 目标可携带）。缺省 = 旧请求（hd/边框关）：
@@ -2577,13 +2583,17 @@ fn to_multi_route(cfg: RouteConfigIn) -> Result<MultiRouteConfig, String> {
     // 007/REQ-1/8：每路请求档位——区域用 region_options（缺省/None → hd）；
     // 窗口/显示器恒 hd（12M 现状；核心层 effective_video_quality 二次钉住）。cursor
     // 是唯一光标开关，不受区域选项影响（REQ-3）。
-    let region_quality = match (&cfg.target, cfg.region_options) {
-        (TargetIn::Region { .. }, Some(opts)) => match opts.quality {
-            RegionQualityIn::Hd => route::VideoQuality::Hd,
-            RegionQualityIn::Standard => route::VideoQuality::Standard,
-            RegionQualityIn::High => route::VideoQuality::High,
-        },
-        _ => route::VideoQuality::Hd,
+    let quality_in = match (&cfg.target, cfg.region_options) {
+        (TargetIn::Region { .. }, Some(opts)) => opts.quality,
+        _ => cfg.video.quality.unwrap_or_default(),
+    };
+    let region_quality = match quality_in {
+        RegionQualityIn::Hd => route::VideoQuality::Hd,
+        RegionQualityIn::Standard => route::VideoQuality::Standard,
+        RegionQualityIn::High => route::VideoQuality::High,
+        RegionQualityIn::Ultra => route::VideoQuality::Ultra,
+        RegionQualityIn::Extreme => route::VideoQuality::Extreme,
+        RegionQualityIn::Max => route::VideoQuality::Max,
     };
     Ok(MultiRouteConfig {
         target: route_target(&cfg.target)?,
@@ -3277,6 +3287,7 @@ mod tests {
                 expected_source: None,
                 fps: 30,
                 cursor: false,
+                quality: None,
             },
             audio: AudioPlanIn {
                 mode: AudioMode::Isolated,
@@ -3505,6 +3516,7 @@ mod tests {
                 expected_source: None,
                 fps: 30,
                 cursor: false,
+                quality: None,
             },
             audio: AudioPlanIn { mode, sources },
             output_dir: "C:\\out".to_string(),
@@ -4488,7 +4500,7 @@ mod tests {
         for bad_options in [
             r#","region_options": {"quality": null}"#,
             r#","region_options": {"show_border": null}"#,
-            r#","region_options": {"quality": "ultra"}"#,
+            r#","region_options": {"quality": "unknown_tier"}"#,
             r#","region_options": {"quality": 1}"#,
             r#","region_options": {"show_border": "false"}"#,
         ] {
@@ -4845,6 +4857,7 @@ mod tests {
                     expected_source: None,
                     fps: 60,
                     cursor: false,
+                    quality: None,
                 },
                 audio: AudioPlanIn {
                     mode: AudioMode::AllTracks,
@@ -5387,6 +5400,14 @@ mod tests {
                 .as_deref()
                 .unwrap_or("")
                 .contains("网页内容区"));
+
+            // 非区域目标支持 video.quality 6 档透传（缺省仍为 Hd）
+            let vp_max: RouteConfigIn = serde_json::from_str(
+                r#"{"target":{"kind":"viewport","hwnd":10},"video":{"fps":60,"cursor":true,"quality":"max"},"audio":{"mode":"all_tracks","sources":[]},"output_dir":"C:\\out"}"#,
+            )
+            .unwrap();
+            let planned = plan_routes(vec![vp_max]).unwrap();
+            assert_eq!(planned[0].video.quality, route::VideoQuality::Max);
         }
     }
 }

@@ -35,6 +35,7 @@ use sr_capture::pipe::{
     PipeConnectError, PipeOptions, VideoPipe, AUDIO_PIPE_BUFFER_BYTES, PIPE_WRITE_TIMEOUT,
 };
 use sr_capture::region::{CaptureLossLatch, RegionCrop};
+pub use sr_capture::wgc::set_border_required as set_wgc_border_required;
 use sr_capture::wgc::{
     self, CaptureStopCause, FrozenGeometry, LatestFrame, StreamControl, StreamOptions,
     StreamStartError,
@@ -146,18 +147,14 @@ pub enum VideoQuality {
     #[default]
     Hd,
     High,
+    Ultra,
+    Extreme,
+    Max,
 }
 
-/// 每路生效画质（007 §3.1）：区域路用请求档位；窗口/显示器钉 Hd（12M 现状，
-/// 绕过 Tauri 的调用不得改变）。`start_route_impl` 落 `VideoPipeSpec.quality`
-/// 与区域实际尺寸探测必须经此函数。
-pub fn effective_video_quality(target: &RouteTarget, requested: VideoQuality) -> VideoQuality {
-    match target {
-        RouteTarget::Region { .. } => requested,
-        RouteTarget::Window { .. } | RouteTarget::Viewport { .. } | RouteTarget::Monitor { .. } => {
-            VideoQuality::Hd
-        }
-    }
+/// 每路生效画质：全部视频目标统一尊重请求档位（默认仍为 Hd = 12M）。
+pub fn effective_video_quality(_target: &RouteTarget, requested: VideoQuality) -> VideoQuality {
+    requested
 }
 
 /// 视频配置（009A：随源比例输出 + 长边上限档位 + 可选预览首帧校验）。
