@@ -1,9 +1,9 @@
 # 007 - 区域录制：画质、范围提示与光标开关
 
-Status: Approved
-Version: 4 (SD-007-B3-3)
+Status: Implemented（B3 桌面接线已落地；画质档位已在 010 扩展至 6 档并开放给全部视频目标，使用说明见 `docs/guide/index.html#t-region`）
+Version: 5 (Implemented)
 Created: 2026-10-29
-Updated: 2026-11-12
+Updated: 2026-12-16
 Approved: 用户在会话中批准画质档位、范围边框建议，并明确要求鼠标是否录入可选；本文件记录该需求批准，不代表技术规格或实现已获批准。
 Change approval: 用户在 question 中选择“批准方案 A（推荐）”，批准 SD-007-B3-1 Rev2 的完整差异、15 条验收条件与边界。正式更新规格/实施计划审核通过前不进入 B3 TDD；不授权真实桌面执行、安装、提交或推送。
 Supplement approval: 用户在 question 中选择“批准保守策略（推荐）”，批准 SD-007-B3-2 / B3-2A 完整差异、P2-AC1..5 / B3-AC16 及边界，包括实际调用纯音频 API 后任意 Err/无 handle 的保守误阻断代价。仍须正式规格/计划复审，不直接开放测试或实现。

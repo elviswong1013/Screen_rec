@@ -1,0 +1,25 @@
+# 010 - 全目标 6 档画质、高频体验增强与交互式技术文档（SDD）
+
+Status: Implemented
+Version: 1
+Created: 2026-12-16
+Updated: 2026-12-16
+PRD: `docs/prd/010-ux-quality-and-interactive-guide.md`
+Plan: `docs/plans/quality-all-targets-and-wgc-scratch-plan.md`
+Tutorial: `docs/guide/index.html`
+
+## 1. 需求与实现映射
+| REQ | 对应实现 | 边界说明 |
+|---|---|---|
+| REQ-1 六档全目标画质 | `crates/sr-pipeline/src/{route,sidecar}.rs`（`VideoQuality::{Standard,Hd,High,Ultra,Extreme,Max}` → `6M/12M/20M/35M/50M/80M`，`effective_video_quality` 全目标透传）；`src-tauri/src/commands.rs`（`VideoCfgIn::quality: Option<RegionQualityIn>`）；`ui/app.js`（`#cfg-video-quality` + `#cfg-region-quality` 共用 `QUALITY_OPTIONS`） | 默认仍为 `hd(12M)`；旧 JSON 缺 `video.quality` 向后兼容；区域路 `region_options.quality` 契约不变。 |
+| REQ-2 WGC 帧缓冲复用 | `crates/sr-capture/src/wgc.rs`（`PumpState::scratch: Vec<u8>` 复用读回缓冲） | 消除每帧 `Vec::new()` 堆分配，零新依赖。 |
+| REQ-3 偏好持久化与 Win11 黄框 | `src-tauri/src/settings.rs`（`video_quality`、`region_quality`、`resolution_cap`、`wgc_border` + 归一化）；`crates/sr-capture/src/wgc.rs`（`WGC_BORDER_REQUIRED` + `SetIsBorderRequired`）；`src-tauri/src/lib.rs` 与 `ui/app.js` | `wgc_border=false` 仅在支持 `IsBorderRequired` 的 Win11 生效，旧系统自动忽略。 |
+| REQ-4 全局快捷键 | `src-tauri/Cargo.toml`（启用已锁定 `windows 0.62` `Win32_UI_Input_KeyboardAndMouse`）；`src-tauri/src/lib.rs`（`spawn_global_hotkey` 注册 `Ctrl+Shift+R` 发出 `global_toggle_recording`）；`ui/api.js` & `ui/app.js` | 复用既有开始/全部停止入口，不另建状态机。 |
+| REQ-5 GUI 精修与快捷操作 | `ui/styles.css`（`.win-mode-toggle`/`.btn-xs` 暗色胶囊与 900px 断点）；`src-tauri/src/commands.rs`（`open_directory`）；`ui/app.js`（紧凑右栏、顶部 `重选区域（W×H）`、`打开目录`、`一键移除（N）`、`· 支持网页内容区` 标注） | `一键移除（N）` 仅移除 `done`/`failed`/`error` 卡片，绝不触碰在录路或删除文件。 |
+| REQ-6 便携打包与文档同步机制 | `tools/build-portable.ps1`（组装 `dist/Screen_rec-portable/`）；`docs/guide/index.html`（离线动态架构图/流程图/教学）；`specs/README.md` 与 `.agents/rules/doc-sync.md`（自动文档同步门） | `dist/` 保持 `.gitignore` 忽略；每次代码/UI 更新须同步更新受影响的 PRD/SDD、`README.md` 与 `docs/guide/index.html`。 |
+
+## 2. 验证结果
+- `cargo test -p sr-capture`（12/12）、`cargo test -p sr-pipeline`（77/77）、`cargo test -p screen-rec --lib`（142/142）：全部 PASS，0 warnings。
+- `node tests/ui/region_controls.test.cjs`（A/B/C/D/E 含 headless Chrome）：全部 PASS。
+- `tools/build-portable.ps1`：exit 0，0 warnings，产出 `dist/Screen_rec-portable/screen-rec.exe`。
+- `docs/guide/index.html`：离线内联 JS 语法校验通过（36,489 字节，零外链）。

@@ -109,6 +109,7 @@ function makeReal() {
   return {
     probeCapabilities: () => invoke('probe_capabilities').then(normalizeProbe),
     planVideoSizes: (targets, resolutionCap) => invoke('plan_video_sizes', { targets, resolutionCap }),
+    openDirectory: (path) => invoke('open_directory', { path }),
     listTargets: () => invoke('list_targets'),
     // M16/REQ-9：渲染端点枚举（device_id/friendly_name/mix_rate/is_active/container_id）。
     listRenderEndpoints: () => invoke('list_render_endpoints'),
@@ -704,6 +705,7 @@ function makeMock() {
     async listenGlobalToggle() {
       return () => {};
     },
+    async openDirectory() {},
   };
 
   function markRecoveryHandled(id) {

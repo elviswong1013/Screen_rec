@@ -1,9 +1,12 @@
 # 009A - 随录制源比例输出（里程碑 A SDD）
 
-Status: Draft
-Version: 4 + R13
+Status: Implemented
+Version: 4 + R13（已实现并通过真机 Batch A 验收）
 Created: 2026-11-24
-Updated: 2026-11-26
+Updated: 2026-12-16
+Plan: `docs/plans/009a-source-aspect-output-plan.md`
+Tutorial: `docs/guide/index.html#pipeline-flow`
+Sync: 已完成 `crates/sr-capture/src/{aspect,converter,wgc}.rs`、全路首帧屏障与无状态 `plan_video_sizes` 落地（`bfefa01`），真机 `aspect_009a` 3/3 与 Batch A 全部通过（`9d709e2`）。
 PRD: `docs/prd/009-source-aspect-and-region-cancel.md`（Approved v2，2026-11-24；**第 8 节为本文权威范围**：里程碑 A = AC-1、AC-2、AC-3、AC-4、AC-5、AC-6、AC-10，以及 AC-9 的回归半——"截图模式、跨屏拒绝、DPI／负坐标换算、既有录制入口及音源配置不因新控件回归"；AC 文字不变）
 Scope: **仅里程碑 A**。里程碑 B（AC-7 框选中取消、AC-8 清除与重选、AC-9 其余请求代次部分、物理显示器/区域绑定政策 P4）**不在本规格**。R9 草案（`specs/009-source-aspect-and-region-cancel.md` 与 `docs/reviews/009-contract-migration-proposal-2026-11-20.md`）原样保留，**仅作为 B 的设计来源**，不是本文送审对象。
 Review status: Version 2 正式评审结论 **NEEDS REVISION**。Version 3 的独立预检判定不可送审。原 Version 4 已经启动契约收敛正式评审，结论 **NEEDS REVISION**（见 `docs/reviews/009a-startup-contract-convergence-2026-11-24.md`）。R12 完成阶段 1 四点收口并通过独立语义复核；随后正式整体评审再次给出 **NEEDS REVISION**，当前 R13 是针对该评审九项发现的修订草案，尚未通过正式复审。正式评审通过并经用户批准后才进入实现。历史摘要见 §7 R11/R12，本次修订见 §7 R13。

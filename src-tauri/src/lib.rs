@@ -451,6 +451,7 @@ pub fn run() {
             // §3.3 枚举与能力探测
             commands::probe_capabilities,
             commands::plan_video_sizes,
+            commands::open_directory,
             commands::list_targets,
             commands::list_audio_sources,
             commands::list_audio_devices,

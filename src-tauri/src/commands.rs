@@ -1835,6 +1835,25 @@ fn spawn_monitor(app: AppHandle, ids: Vec<String>, handle: Arc<ActiveRoute>) {
 
 // ─────────────────────────── 命令 ───────────────────────────
 
+/// 快捷打开输出目录（Windows 资源管理器；零新依赖）。
+#[tauri::command]
+pub async fn open_directory(path: String) -> Result<(), String> {
+    let trimmed = path.trim().to_string();
+    if trimmed.is_empty() {
+        return Err(invalid("E_INVALID_REQUEST", "目录路径为空"));
+    }
+    let dir = PathBuf::from(&trimmed);
+    if !dir.exists() {
+        std::fs::create_dir_all(&dir)
+            .map_err(|e| invalid("E_INTERNAL", format!("创建目录失败：{e}")))?;
+    }
+    std::process::Command::new("explorer.exe")
+        .arg(&dir)
+        .spawn()
+        .map_err(|e| invalid("E_INTERNAL", format!("打开资源管理器失败：{e}")))?;
+    Ok(())
+}
+
 /// 009A AC-3：无状态只读尺寸计划（不启动捕获、不生成文件、不保存服务端票据）。
 #[tauri::command]
 pub async fn plan_video_sizes(

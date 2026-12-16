@@ -1,9 +1,9 @@
 # 008 - 固定画布等比 fit 与背景合成修正（A 阶段 SDD）
 
-Status: Approved
-Version: 2 (formal APPROVED; user SDD/Q-1 approved)
+Status: Superseded（由 009A 随录制源比例输出替代，`crates/sr-capture/src/canvas.rs` 已退役；008-B 网页内容区规格见 `specs/008b-browser-viewport-recording.md`）
+Version: 2 (Superseded by 009A)
 Created: 2026-11-13
-Updated: 2026-11-13
+Updated: 2026-12-16
 PRD: `docs/prd/008-browser-viewport-recording.md`
 Scope: 仅 008-A（既有窗口/显示器固定画布）；008-B 网页内容区探测与裁剪不在本规格。
 Approval: 同一 008 fresh reviewer 对实际 revision 2 正式复审 APPROVED，前轮四项全部关闭；用户明确选择“批准SDD及2像素例外（推荐）”，批准 REQ-1..8、四组测试/冻结规则及所有投影 <2px 的 min2/AC-1 例外。经 watchdog 检查点后可进入 A 的 TDD，不授权真实录制/安装/依赖/007 修改。

@@ -1,9 +1,11 @@
 # 009 - 随录制源比例输出与选区取消（SDD）
 
-Status: Draft（R9 候选；**尚未接受任何正式评审**，等待且仅等待一次独立 plan-reviewer 正式评审；本文不含任何 APPROVED/复审结论）
-Version: 6（R9 候选；在 R8 候选上只做一次定向纠错，逐条闭合 R8 正式发现七组；不新增架构或产品政策）
+Status: Implemented（009A + 009B 均已落地并通过全仓 L1 与真机 Batch A 验收）
+Version: 7（Implemented）
 Created: 2026-11-20
-Updated: 2026-11-24
+Updated: 2026-12-16
+Plan: `docs/plans/009a-source-aspect-output-plan.md`、`docs/plans/009b-region-cancel-and-p4-plan.md`
+Tutorial: `docs/guide/index.html#t-region`
 PRD: `docs/prd/009-source-aspect-and-region-cancel.md`（Approved v1，2026-11-20，AC-1..10；**字节冻结，本文不改**）
 设计稿: `docs/design/009-source-aspect-and-region-cancel.md`（Version 2，2026-11-20；**字节冻结，本文不改**；可见 design 文档同步为独立用户门，**未授权**）
 配套迁移提案: `docs/reviews/009-contract-migration-proposal-2026-11-20.md`（Draft / R9 候选，随本文同步修订）

@@ -13,6 +13,12 @@
 3. **TDD 实现**
    - 每个任务：Red（@test-writer 写失败测试）→ Green（@executor 最小实现）→ Refactor（保持全绿）。
    - Done：全套测试绿 + 每行改动可追溯到 REQ + @acceptor 返回 ACCEPTED；`Status: Approved → Implemented`。
+4. **文档与使用教学同步（强制伴随更新）**
+   - 凡涉及用户可见功能、IPC/DTO 契约、设置项、快捷键、画质/分辨率档位、架构链路或已知边界的变更，必须在**同一交付批次内**同步更新：
+     1. 对应 `docs/prd/NNN-*.md` 与 `specs/NNN-*.md` 的状态（`Status` / `Updated`）与条款；
+     2. 交互式技术文档与使用教学 [docs/guide/index.html](../docs/guide/index.html)（架构图/流程图/对应场景 Tab/速查表）；
+     3. 仓库根目录 [README.md](../README.md) 的能力快照（如基线变化）。
+   - 同步规则同时固化于 `.agents/rules/doc-sync.md`，由后续每次开发会话自动执行。
 
 ## 状态流转
 

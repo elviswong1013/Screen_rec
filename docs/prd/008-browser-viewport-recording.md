@@ -1,9 +1,9 @@
 # 008 - 网页内容区录制与多余黑边修正
 
-Status: Approved
-Version: 2 (008-A min2 clarification approved)
+Status: Implemented（008-A 已由 009A 替代退役；008-B 网页内容区录制已完成阶段 1 UIA 6/6 PASS、全栈实现与真机 Chrome L2 像素/移动/缩放验收，见 `specs/008b-browser-viewport-recording.md` 与 `docs/guide/index.html#viewport-flow`）
+Version: 3 (008-B Implemented)
 Created: 2026-11-13
-Updated: 2026-11-13
+Updated: 2026-12-16
 Approval: 用户首次选择“批准，先处理黑边（推荐）”，批准 AC-1..8 及先 A 后 B 的拆分，当时仅开放 A 阶段技术规格/审核。当前 A 的后续权限以下行 SDD approval 为准；B 仍须探测可行性与独立技术方案。
 SDD approval: 用户随后明确选择“批准SDD及2像素例外（推荐）”，批准 008-A SDD rev2 REQ-1..8、四组测试和同文件冻结规则；AC-1 的所有短边投影 <2px 情况保留 2px 最小值，含极端比例和极小画布。A 可经门禁进入 TDD；不授权真实录制、安装、依赖或 007 修改。
 

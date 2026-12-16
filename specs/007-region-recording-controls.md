@@ -1,10 +1,13 @@
 # 007 - 区域录制：画质、范围边框与独立光标控制
 
-Status: Approved
-Version: 4 (SD-007-B3-3)
+Status: Implemented
+Version: 5 (B3 桌面接线 + 010 六档全目标画质扩展)
 Created: 2026-10-29
-Updated: 2026-11-12
+Updated: 2026-12-16
 PRD: docs/prd/007-region-recording-controls.md
+Tutorial: docs/guide/index.html#t-region
+Plan: docs/plans/007-b3-desktop-wiring-plan.md
+Sync: B3 桌面接线已落地（`bfefa01`）；画质档位已在 `specs/010-ux-quality-and-interactive-guide.md` 扩展为 6 档（6/12/20/35/50/80 Mbps）并开放至全部视频目标，区域路 `region_options.quality` 契约保持兼容。
 Evidence: docs/reviews/007-backend-recon-2026-10-29.md
 Approved: 用户在 question 中选择“批准完整方案”；覆盖画质参数/默认值、共用光标开关、边框环境前提/失败策略与系统异常时采样限制。@plan-reviewer 同一会话复审 APPROVED，见 docs/reviews/007-sdd-review-2026-11-09.md。
 Change approval: 2026-11-11 用户在 question 中选择“批准方案 A（推荐）”，批准 SD-007-B3-1 Rev2 完整差异、15 条 AC 与边界；见 `docs/reviews/007-b3-spec-change-proposal-2026-11-11.md`。正式复审及后续门结果见下段与审查记录；提案技术批准本身不替代此门。

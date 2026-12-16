@@ -474,25 +474,35 @@ function renderConfig() {
     audioHtml = `${windowHtml}${monitorHtml}${regionHtml}`;
   }
 
+  const regionBtn = $('#btn-region-record');
+  if (regionBtn) {
+    regionBtn.textContent = state.regionTarget
+      ? `重选区域（${state.regionTarget.rect.w}×${state.regionTarget.rect.h}）`
+      : '框选区域录制';
+  }
+
   panel.innerHTML = `
     <div class="panel-title">录制配置</div>
+    <div class="field">
+      <label for="cfg-resolution">输出分辨率（随源比例，仅等比缩小）</label>
+      <select id="cfg-resolution">${resOpts}</select>
+    </div>
     <div class="field-row">
-      <div class="field"><label for="cfg-resolution">输出分辨率（随源比例，仅等比缩小）</label><select id="cfg-resolution">${resOpts}</select></div>
-      <div class="field"><label>帧率</label>
+      <div class="field"><label for="cfg-fps">帧率</label>
         <select id="cfg-fps">
           <option value="30" ${cfg.fps === 30 ? 'selected' : ''}>30 fps</option>
           <option value="60" ${cfg.fps === 60 ? 'selected' : ''}>60 fps</option>
         </select>
       </div>
-    </div>
-    ${(hasWindowTarget || hasMonitorTarget) ? `
+      ${(hasWindowTarget || hasMonitorTarget) ? `
       <div class="field">
-        <label for="cfg-video-quality">视频画质（窗口 / 网页内容区 / 显示器）</label>
+        <label for="cfg-video-quality">视频画质（窗口/网页/屏）</label>
         <select id="cfg-video-quality">${qualityOptionsHtml(cfg.videoQuality || 'hd')}</select>
       </div>` : ''}
+    </div>
     ${hasRegionTarget ? `
       <div class="hint" style="margin:-4px 0 8px;display:flex;align-items:center;justify-content:space-between;gap:8px;">
-        <span>已确认区域：${state.regionTarget.rect.w} × ${state.regionTarget.rect.h} 物理像素；按上方输出分辨率档位等比缩小（不放大、不补黑边）。</span>
+        <span>已确认区域：${state.regionTarget.rect.w} × ${state.regionTarget.rect.h} 物理像素；按上方分辨率档位等比缩小。</span>
         <button type="button" id="btn-clear-region" class="btn-sm btn-ghost">清除选区</button>
       </div>
       <div class="field">
@@ -505,7 +515,7 @@ function renderConfig() {
     ${hasRegionTarget ? `
       ${checkRow('cfg-region-border', '显示录制范围边框', cfg.regionShowBorder)}
       <div class="hint" style="margin:-4px 0 8px 26px;">沿实际选区显示；不会录入视频，不拦截鼠标，也不抢占焦点。</div>` : ''}
-    <div class="field" style="margin-top:10px;">
+    <div class="field" style="margin-top:8px;">
       <label>音轨模式</label>
       <label class="check-row ${loopbackOk ? '' : 'disabled'}">
         <input type="radio" name="audio-mode" value="isolated" ${cfg.audioMode === 'isolated' ? 'checked' : ''} ${loopbackOk ? '' : 'disabled'} />
@@ -521,7 +531,10 @@ function renderConfig() {
     <div class="field"><label>音源</label>${audioHtml}</div>
     <div class="field">
       <label>输出目录</label>
-      <input type="text" id="cfg-outdir" value="${esc(cfg.outputDir)}" />
+      <div class="input-action-row">
+        <input type="text" id="cfg-outdir" value="${esc(cfg.outputDir)}" />
+        <button type="button" class="btn-sm btn-ghost" id="btn-open-outdir">打开目录</button>
+      </div>
     </div>`;
 
   // 绑定
@@ -544,6 +557,10 @@ function renderConfig() {
   });
   $('#btn-clear-region')?.addEventListener('click', () => clearRegionSelection());
   $('#cfg-outdir').addEventListener('input', (e) => { cfg.outputDir = e.target.value; renderStartBar(); });
+  $('#btn-open-outdir')?.addEventListener('click', () => {
+    const dir = cfg.outputDir.trim() || state.settings?.output_dir || '';
+    if (dir) api.openDirectory(dir).catch((e) => toast('err', `打开目录失败：${e}`));
+  });
   $$('input[name="audio-mode"]', panel).forEach((r) => r.addEventListener('change', () => {
     cfg.audioMode = r.value;
     renderConfig();
@@ -767,7 +784,7 @@ function renderStartBar() {
   bar.innerHTML = `
     <span class="summary">${plan.summary}</span>
     <button class="btn-sm btn-ghost" id="btn-start-detail" ${plan.canExpand || planOpen ? '' : 'disabled'}>${planOpen ? '收起摘要' : '摘要'}</button>
-    <span class="muted" style="font-size:12px;">Ctrl+Enter</span>
+    <span class="muted" style="font-size:12px;white-space:nowrap;" title="全局快捷键可在任意窗口直接开始/停止">Ctrl+Enter · 全局 Ctrl+Shift+R</span>
     <button class="${state.recordMode === 'screen' ? 'btn-rec' : 'btn-primary'}" id="btn-start" ${plan.canStart && !state.starting ? '' : 'disabled'}>${label}</button>
     ${planOpen ? `
       <div id="start-plan" style="flex-basis:100%;border-top:1px solid var(--border);padding-top:8px;">
@@ -1292,15 +1309,21 @@ function renderRoutes() {
 
   if (!routes.length) { mount.innerHTML = ''; return; }
   const anyActive = routes.some((r) => ['recording', 'starting'].includes(r.state));
+  const dismissible = routes.filter((r) => ['done', 'failed', 'error'].includes(r.state));
   mount.innerHTML = `
     <div class="routes-head">
       <span class="rec-dot" ${anyActive ? '' : 'style="animation:none;background:var(--text-faint);"'}></span>
       <h3>录制任务（${routes.length}）</h3>
       <span class="spacer" style="flex:1;"></span>
+      ${dismissible.length ? `<button class="btn-sm btn-ghost" id="btn-clear-done">一键移除（${dismissible.length}）</button>` : ''}
       <button class="btn-sm btn-rec" id="btn-stop-all" ${anyActive ? '' : 'disabled'}>全部停止</button>
     </div>
     <div class="routes-grid">${routes.map(routeCard).join('')}</div>`;
 
+  $('#btn-clear-done')?.addEventListener('click', () => {
+    dismissible.forEach((r) => state.routes.delete(r.id));
+    renderRoutes();
+  });
   $('#btn-stop-all').addEventListener('click', async () => {
     try { await api.stopAll(); } catch (e) { toast('err', `全部停止失败：${e}`); }
   });
