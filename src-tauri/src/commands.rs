@@ -1854,6 +1854,24 @@ pub async fn open_directory(path: String) -> Result<(), String> {
     Ok(())
 }
 
+/// 在资源管理器中高亮定位单个成品文件（`explorer.exe /select,<path>`；零新依赖）。
+#[tauri::command]
+pub async fn reveal_file(path: String) -> Result<(), String> {
+    let trimmed = path.trim().to_string();
+    if trimmed.is_empty() {
+        return Err(invalid("E_INVALID_REQUEST", "文件路径为空"));
+    }
+    let file = PathBuf::from(&trimmed);
+    if !file.exists() {
+        return Err(invalid("E_TARGET_LOST", "文件不存在或已被移动"));
+    }
+    std::process::Command::new("explorer.exe")
+        .arg(format!("/select,{}", file.display()))
+        .spawn()
+        .map_err(|e| invalid("E_INTERNAL", format!("打开资源管理器失败：{e}")))?;
+    Ok(())
+}
+
 /// 009A AC-3：无状态只读尺寸计划（不启动捕获、不生成文件、不保存服务端票据）。
 #[tauri::command]
 pub async fn plan_video_sizes(

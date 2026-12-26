@@ -20,7 +20,7 @@ pub mod settings;
 
 mod region_border;
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -74,35 +74,75 @@ pub(crate) fn persist_settings(
     settings.validate()?;
     settings::save(dir, &settings).map_err(|e| format!("写入设置失败: {e}"))?;
     sr_pipeline::route::set_wgc_border_required(settings.wgc_border);
+    set_global_hotkey_enabled(settings.global_hotkey_enabled);
     *state.0.lock().expect("settings lock") = settings;
     Ok(())
 }
 
-/// 全局快捷键（Ctrl+Shift+R 一键开始/停止录制；原生 RegisterHotKey，零新依赖）。
+static GLOBAL_HOTKEY_ENABLED: AtomicBool = AtomicBool::new(true);
+static GLOBAL_HOTKEY_TID: AtomicU32 = AtomicU32::new(0);
+const WM_APP_SYNC_HOTKEY: u32 = 0x8001;
+
+fn set_global_hotkey_enabled(enabled: bool) {
+    GLOBAL_HOTKEY_ENABLED.store(enabled, Ordering::Release);
+    let tid = GLOBAL_HOTKEY_TID.load(Ordering::Acquire);
+    if tid != 0 {
+        use windows::Win32::Foundation::{LPARAM, WPARAM};
+        use windows::Win32::UI::WindowsAndMessaging::PostThreadMessageW;
+        unsafe {
+            let _ = PostThreadMessageW(tid, WM_APP_SYNC_HOTKEY, WPARAM(0), LPARAM(0));
+        }
+    }
+}
+
+/// 全局快捷键（Ctrl+Shift+R 一键开始/停止录制；原生 RegisterHotKey，支持运行期真释放）。
 fn spawn_global_hotkey(app: AppHandle) {
     std::thread::Builder::new()
         .name("sr-global-hotkey".into())
         .spawn(move || {
             use tauri::Emitter;
+            use windows::Win32::System::Threading::GetCurrentThreadId;
             use windows::Win32::UI::Input::KeyboardAndMouse::{
                 RegisterHotKey, UnregisterHotKey, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT,
             };
-            use windows::Win32::UI::WindowsAndMessaging::{GetMessageW, MSG, WM_HOTKEY};
+            use windows::Win32::UI::WindowsAndMessaging::{
+                GetMessageW, PeekMessageW, MSG, PM_NOREMOVE, WM_HOTKEY,
+            };
             const HK_ID: i32 = 0x5352;
             const VK_R: u32 = 0x52;
             unsafe {
-                if RegisterHotKey(None, HK_ID, MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT, VK_R)
-                    .is_err()
-                {
-                    return;
-                }
                 let mut msg = MSG::default();
+                let _ = PeekMessageW(&mut msg, None, 0, 0, PM_NOREMOVE);
+                GLOBAL_HOTKEY_TID.store(GetCurrentThreadId(), Ordering::Release);
+
+                let mut registered = false;
+                let sync_reg = |reg: &mut bool| {
+                    let want = GLOBAL_HOTKEY_ENABLED.load(Ordering::Acquire);
+                    if want && !*reg {
+                        *reg = RegisterHotKey(
+                            None,
+                            HK_ID,
+                            MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT,
+                            VK_R,
+                        )
+                        .is_ok();
+                    } else if !want && *reg {
+                        let _ = UnregisterHotKey(None, HK_ID);
+                        *reg = false;
+                    }
+                };
+                sync_reg(&mut registered);
+
                 while GetMessageW(&mut msg, None, 0, 0).as_bool() {
                     if msg.message == WM_HOTKEY && msg.wParam.0 as i32 == HK_ID {
                         let _ = app.emit("global_toggle_recording", ());
+                    } else if msg.message == WM_APP_SYNC_HOTKEY {
+                        sync_reg(&mut registered);
                     }
                 }
-                let _ = UnregisterHotKey(None, HK_ID);
+                if registered {
+                    let _ = UnregisterHotKey(None, HK_ID);
+                }
             }
         })
         .ok();
@@ -361,6 +401,7 @@ pub fn run() {
             let config_dir = app.path().app_local_data_dir()?;
             let initial = settings::load_or_default(&config_dir);
             sr_pipeline::route::set_wgc_border_required(initial.wgc_border);
+            GLOBAL_HOTKEY_ENABLED.store(initial.global_hotkey_enabled, Ordering::Release);
             app.manage(SettingsState(Mutex::new(initial)));
             spawn_global_hotkey(app.handle().clone());
             // §3.3 命令层运行时状态（ChannelHub 快照 + 活动路由表 + 恢复扫描缓存）。
@@ -452,6 +493,7 @@ pub fn run() {
             commands::probe_capabilities,
             commands::plan_video_sizes,
             commands::open_directory,
+            commands::reveal_file,
             commands::list_targets,
             commands::list_audio_sources,
             commands::list_audio_devices,

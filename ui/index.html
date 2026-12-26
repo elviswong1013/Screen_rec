@@ -51,7 +51,7 @@
         <!-- 录制视图 -->
         <section class="view active" id="view-record">
           <h2 class="view-title">录制</h2>
-          <p class="view-desc">选择窗口或显示器，配置音轨后即可开始；支持多路同时录制，每路独立输出文件。</p>
+          <p class="view-desc">选择目标后即可开始；支持多路并行，每路独立输出文件。</p>
           <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;">
             <div class="mode-tabs" id="mode-tabs">
               <button data-mode="screen" class="active">录屏</button>
@@ -66,6 +66,7 @@
             <div class="panel">
               <div class="panel-title" id="left-panel-title">目标
                 <span class="spacer"></span>
+                <button class="btn-sm btn-ghost" id="btn-clear-selected" hidden>清空已选</button>
                 <button class="btn-sm btn-ghost" id="btn-refresh" title="刷新列表（Ctrl+R）">
                   <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M23 4v6h-6M1 20v-6h6"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
                   刷新
@@ -81,14 +82,17 @@
         <!-- 截图视图 -->
         <section class="view" id="view-screenshot">
           <h2 class="view-title">截图</h2>
-          <p class="view-desc">输出 PNG 到输出目录；窗口截图不受遮挡影响，最小化窗口会返回明确错误。</p>
+          <p class="view-desc">保存 PNG 到输出目录；支持显示器、窗口与跨屏区域截图。</p>
           <div class="shot-grid">
             <div class="panel">
               <div class="panel-title">显示器</div>
               <div id="shot-monitors"></div>
             </div>
             <div class="panel">
-              <div class="panel-title">窗口</div>
+              <div class="panel-title">窗口
+                <span class="spacer"></span>
+                <button class="btn-sm btn-ghost" id="btn-shot-refresh" title="刷新窗口与显示器列表">刷新</button>
+              </div>
               <div id="shot-windows"></div>
             </div>
             <div class="panel">
@@ -109,12 +113,12 @@
         <!-- 合并视图 -->
         <section class="view" id="view-merge">
           <h2 class="view-title">合并</h2>
-          <p class="view-desc">把多个录制文件合并为一个多轨 MKV：流拷贝、不重编码，各路视频/音频保留为独立轨道，允许分辨率与帧率不同。MP4 成品也可参与合并（按容器探测接纳）；合并产物固定为 MKV（多视频轨）；多音轨 MP4 播放器通常只选一轨播放。</p>
+          <p class="view-desc">流拷贝无损封装多个 MKV / MP4 为多轨 MKV（支持直接拖入文件）。</p>
           <div class="setup">
             <div class="panel">
-              <div class="panel-title">输入文件（至少 2 个）</div>
+              <div class="panel-title">输入文件（至少 2 个，支持拖入 .mkv / .mp4）</div>
               <div class="field" style="display:flex;gap:8px;">
-                <input type="text" id="merge-add-input" placeholder="手动添加文件路径，如 D:\rec\a.mkv" />
+                <input type="text" id="merge-add-input" placeholder="粘贴文件路径或直接拖入列表，如 D:\rec\a.mkv" />
                 <button class="btn-sm" id="merge-add-btn" style="flex:none;">添加</button>
               </div>
               <div class="merge-list" id="merge-list"></div>
@@ -122,9 +126,9 @@
             <div class="panel">
               <div class="panel-title">输出</div>
               <div class="field">
-                <label>输出路径（.mkv；合并产物固定 MKV）</label>
+                <label>输出路径（.mkv）</label>
                 <input type="text" id="merge-out" />
-                <div class="hint">不会覆盖输入文件；失败或取消时输入保留。MP4 输入按容器探测接纳（MP4+MP4、MP4+MKV → MKV）。</div>
+                <div class="hint">不覆盖输入文件；失败或取消时保留原文件。</div>
               </div>
               <button class="btn-primary" id="btn-merge" disabled>开始合并</button>
               <div id="merge-progress" style="margin-top:14px;"></div>
@@ -135,14 +139,14 @@
         <!-- 设置视图 -->
         <section class="view" id="view-settings">
           <h2 class="view-title">设置</h2>
-          <p class="view-desc">保存后立即生效；输出目录、分段时长等将用于之后开始的录制。</p>
+          <p class="view-desc">保存后立即生效，用于后续录制。</p>
           <div class="panel settings-grid" id="settings-panel"></div>
         </section>
 
         <!-- 关于视图（M19d1：版本/构建/已随包 FFmpeg 文档） -->
         <section class="view" id="view-about">
           <h2 class="view-title">关于</h2>
-          <p class="view-desc">版本、构建信息与随包 FFmpeg 许可/源码说明；不包含未审阅的第三方通知、EULA 或隐私条款。</p>
+          <p class="view-desc">应用版本与随包 FFmpeg 许可说明。</p>
           <div class="panel" id="about-meta"></div>
           <div class="panel">
             <div class="panel-title">FFmpeg 许可与构建文档</div>
@@ -157,6 +161,7 @@
     <script src="./endpoint-match.js"></script>
     <script src="./route-state.js"></script>
     <script src="./api.js"></script>
+    <script src="./views.js"></script>
     <script src="./app.js"></script>
   </body>
 </html>

@@ -373,6 +373,50 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); width
 .input-action-row { display: flex; gap: 8px; align-items: center; }
 .input-action-row input { flex: 1; min-width: 0; }
 .input-action-row button { flex: none; white-space: nowrap; }
+.seg-toggle {
+  display: inline-flex;
+  padding: 2px;
+  gap: 2px;
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.seg-toggle label {
+  position: relative;
+  margin: 0;
+  padding: 5px 12px;
+  font-size: 12.5px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+  user-select: none;
+}
+.seg-toggle label input { position: absolute; opacity: 0; width: 1px; height: 1px; margin: 0; }
+.seg-toggle label:hover:not(.active):not(.disabled) { color: var(--text); background: rgba(255, 255, 255, 0.05); }
+.seg-toggle label.active { background: var(--accent); color: #fff; font-weight: 600; }
+.seg-toggle label.disabled { opacity: 0.45; cursor: not-allowed; }
+.outdir-compact {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+.outdir-compact .outdir-text {
+  flex: 1;
+  min-width: 0;
+  font-size: 12.5px;
+  font-family: var(--mono);
+  color: var(--text-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.merge-list.drag-over { outline: 2px dashed var(--accent); outline-offset: 4px; border-radius: var(--radius-sm); }
 
 .start-bar {
   position: sticky;
@@ -501,6 +545,20 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); width
 
 /* ---------- 设置视图 ---------- */
 .settings-grid { max-width: 560px; }
+.settings-advanced {
+  margin-top: 12px;
+  padding: 10px 12px;
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+.settings-advanced > summary {
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--text-dim);
+  user-select: none;
+}
+.settings-advanced > summary:hover { color: var(--text); }
 
 /* ---------- Toast ---------- */
 #toast-root {

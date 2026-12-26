@@ -114,6 +114,8 @@ const state = {
   recovery: [],              // 未收尾会话
   recentFiles: [],
   starting: false,
+  editingOutDir: false,
+  editingAudioOutDir: false,
   // M19b2/REQ-3 开始确认状态机（会话内存）：Idle -> Summary(手动摘要) / Confirmed(第一次开始) -> Starting。
   // Summary 只展示摘要，不算开始确认；Starting 由 state.starting 表达；配置变化/取消/成败后复位 Idle。
   startConfirm: { phase: 'idle', signature: null },
@@ -161,20 +163,23 @@ function renderCaps() {
   const row = $('#caps-row');
   if (!c) { row.innerHTML = '<span class="badge">环境探测中…</span>'; return; }
   const encName = c.selected_encoder || c.encoders.find((e) => e.available)?.name;
-  row.innerHTML = [
-    c.loopback_ok
-      ? '<span class="badge ok">按应用音频 可用</span>'
-      : '<span class="badge warn">按应用音频 不可用</span>',
-    encName
-      ? `<span class="badge ok">编码器 ${esc(encName)}</span>`
-      : '<span class="badge err">无可用编码器</span>',
-    c.mic_ok
-      ? '<span class="badge ok">麦克风权限 已允许</span>'
-      : '<span class="badge warn">麦克风权限 未允许</span>',
-    c.wgc_ok
-      ? '<span class="badge ok">画面捕获 可用</span>'
-      : '<span class="badge err">画面捕获 不可用</span>',
-  ].join('');
+  const allOk = c.wgc_ok && c.mic_ok && c.loopback_ok && Boolean(encName);
+  row.innerHTML = allOk
+    ? `<span class="badge ok" title="画面捕获、按应用音频与麦克风权限均正常">编码器 ${esc(encName)}</span>`
+    : [
+        c.loopback_ok
+          ? '<span class="badge ok">按应用音频 可用</span>'
+          : '<span class="badge warn">按应用音频 不可用</span>',
+        encName
+          ? `<span class="badge ok">编码器 ${esc(encName)}</span>`
+          : '<span class="badge err">无可用编码器</span>',
+        c.mic_ok
+          ? '<span class="badge ok">麦克风权限 已允许</span>'
+          : '<span class="badge warn">麦克风权限 未允许</span>',
+        c.wgc_ok
+          ? '<span class="badge ok">画面捕获 可用</span>'
+          : '<span class="badge err">画面捕获 不可用</span>',
+      ].join('');
 
   const deg = $('#degraded-mount');
   const msgs = [];
@@ -265,7 +270,12 @@ function renderLeftPanel() {
     body.innerHTML = '<div class="skel"></div>'.repeat(5);
     return;
   }
-  if (state.recordMode === 'audio') { renderAudioSourcesPanel(body, state.audioOnly); return; }
+  if (state.recordMode === 'audio') {
+    const clearBtn = $('#btn-clear-selected');
+    if (clearBtn) clearBtn.hidden = true;
+    renderAudioSourcesPanel(body, state.audioOnly);
+    return;
+  }
 
   body.innerHTML = `
     <div class="target-tools">
@@ -317,6 +327,12 @@ function updateTargetList() {
       ? monRows.join('')
       : `<div class="empty">${ICONS.inbox}<br>未发现显示器</div>`;
   }
+  const clearBtn = $('#btn-clear-selected');
+  if (clearBtn) {
+    const show = state.recordMode === 'screen' && state.selected.size > 0;
+    clearBtn.hidden = !show;
+    if (show) clearBtn.textContent = `清空已选（${state.selected.size}）`;
+  }
   bindTargetRows(list);
 }
 
@@ -330,7 +346,7 @@ function targetRow(t, tag, meta) {
   const icon = t.hwnd !== undefined ? ICONS.window : ICONS.monitor;
   const selected = state.selected.has(key);
   const mode = t.hwnd !== undefined ? windowModeOf(t.hwnd) : 'window';
-  const modeToggle = (t.hwnd !== undefined && selected)
+  const modeToggle = (t.hwnd !== undefined && selected && isViewportBrowser(t))
     ? `<span class="win-mode-toggle" data-hwnd="${t.hwnd}">
         <button type="button" class="btn-xs ${mode === 'window' ? 'active' : ''}" data-win-mode="window">整窗</button>
         <button type="button" class="btn-xs ${mode === 'viewport' ? 'active' : ''}" data-win-mode="viewport">网页内容区</button>
@@ -400,15 +416,32 @@ const REGION_QUALITY_LABEL = {
 function renderConfig() {
   const panel = $('#config-panel');
   if (state.recordMode === 'audio') {
+    const audioDir = state.audioOnly.outputDir || state.settings?.output_dir || '';
     panel.innerHTML = `
       <div class="panel-title">输出</div>
       <div class="field">
         <label>输出目录</label>
-        <input type="text" id="cfg-outdir" value="${esc(state.audioOnly.outputDir)}" />
+        ${state.editingAudioOutDir ? `
+        <div class="input-action-row">
+          <input type="text" id="cfg-outdir" value="${esc(state.audioOnly.outputDir)}" />
+          <button type="button" class="btn-sm btn-ghost" id="btn-done-audio-outdir">完成</button>
+          <button type="button" class="btn-sm btn-ghost" id="btn-open-audio-outdir">打开目录</button>
+        </div>` : `
+        <div class="outdir-compact">
+          <span class="outdir-text" title="${esc(audioDir)}">${esc(audioDir || '未设置')}</span>
+          <button type="button" class="btn-sm btn-ghost" id="btn-open-audio-outdir">打开目录</button>
+          <button type="button" class="btn-sm btn-ghost" id="btn-edit-audio-outdir">修改</button>
+        </div>`}
         <div class="hint">每个来源输出一个独立 WAV 文件（48kHz），停止即成品。</div>
       </div>
       <div class="notice info">纯录音支持系统音频、麦克风与正在发声的应用，可多选；各来源互不混音。</div>`;
-    $('#cfg-outdir').addEventListener('input', (e) => { state.audioOnly.outputDir = e.target.value; renderStartBar(); });
+    $('#cfg-outdir')?.addEventListener('input', (e) => { state.audioOnly.outputDir = e.target.value; renderStartBar(); });
+    $('#btn-edit-audio-outdir')?.addEventListener('click', () => { state.editingAudioOutDir = true; renderConfig(); $('#cfg-outdir')?.focus(); });
+    $('#btn-done-audio-outdir')?.addEventListener('click', () => { state.editingAudioOutDir = false; renderConfig(); });
+    $('#btn-open-audio-outdir')?.addEventListener('click', () => {
+      const dir = state.audioOnly.outputDir.trim() || state.settings?.output_dir || '';
+      if (dir) api.openDirectory(dir).catch((e) => toast('err', `打开目录失败：${e}`));
+    });
     return;
   }
 
@@ -517,24 +550,29 @@ function renderConfig() {
       <div class="hint" style="margin:-4px 0 8px 26px;">沿实际选区显示；不会录入视频，不拦截鼠标，也不抢占焦点。</div>` : ''}
     <div class="field" style="margin-top:8px;">
       <label>音轨模式</label>
-      <label class="check-row ${loopbackOk ? '' : 'disabled'}">
-        <input type="radio" name="audio-mode" value="isolated" ${cfg.audioMode === 'isolated' ? 'checked' : ''} ${loopbackOk ? '' : 'disabled'} />
-        隔离（默认）：仅目标应用${cfg.srcMic ? ' + 麦克风' : ''}，各为独立音轨
-      </label>
-      <label class="check-row">
-        <input type="radio" name="audio-mode" value="all_tracks" ${cfg.audioMode === 'all_tracks' ? 'checked' : ''} />
-        全音轨：目标应用 + 系统 + 麦克风 + 追加应用，全部独立成轨
-      </label>
-      ${hasMonitorTarget ? '<div class="hint">显示器目标使用全音轨传输契约：每屏逐项勾选均如实计入；切换隔离/全音轨不清除勾选。</div>' : ''}
-      ${hasRegionTarget ? '<div class="hint">区域隔离=仅所选应用各自独立成轨（不含系统/麦克风）；全音轨=系统+麦克风+追加应用（+可选端点）。</div>' : ''}
+      <div class="seg-toggle" title="${esc(hasMonitorTarget ? '显示器目标使用全音轨传输契约：每屏逐项勾选均如实计入；切换模式不清除勾选' : hasRegionTarget ? '区域隔离=仅所选应用各自独立成轨；全音轨=系统+麦克风+追加应用' : '隔离=仅目标应用(+麦克风)独立成轨；全音轨=目标应用+系统+麦克风+追加应用全部独立成轨')}">
+        <label class="${cfg.audioMode === 'isolated' ? 'active' : ''} ${loopbackOk ? '' : 'disabled'}" title="仅目标应用${cfg.srcMic ? ' + 麦克风' : ''}，各为独立音轨">
+          <input type="radio" name="audio-mode" value="isolated" ${cfg.audioMode === 'isolated' ? 'checked' : ''} ${loopbackOk ? '' : 'disabled'} />应用隔离
+        </label>
+        <label class="${cfg.audioMode === 'all_tracks' ? 'active' : ''}" title="目标应用 + 系统 + 麦克风 + 追加应用，全部独立成轨">
+          <input type="radio" name="audio-mode" value="all_tracks" ${cfg.audioMode === 'all_tracks' ? 'checked' : ''} />全音轨
+        </label>
+      </div>
     </div>
     <div class="field"><label>音源</label>${audioHtml}</div>
     <div class="field">
       <label>输出目录</label>
+      ${state.editingOutDir ? `
       <div class="input-action-row">
         <input type="text" id="cfg-outdir" value="${esc(cfg.outputDir)}" />
+        <button type="button" class="btn-sm btn-ghost" id="btn-done-outdir">完成</button>
         <button type="button" class="btn-sm btn-ghost" id="btn-open-outdir">打开目录</button>
-      </div>
+      </div>` : `
+      <div class="outdir-compact">
+        <span class="outdir-text" title="${esc(cfg.outputDir || state.settings?.output_dir || '')}">${esc(cfg.outputDir || state.settings?.output_dir || '未设置')}</span>
+        <button type="button" class="btn-sm btn-ghost" id="btn-open-outdir">打开目录</button>
+        <button type="button" class="btn-sm btn-ghost" id="btn-edit-outdir">修改</button>
+      </div>`}
     </div>`;
 
   // 绑定
@@ -556,7 +594,9 @@ function renderConfig() {
     renderStartBar();
   });
   $('#btn-clear-region')?.addEventListener('click', () => clearRegionSelection());
-  $('#cfg-outdir').addEventListener('input', (e) => { cfg.outputDir = e.target.value; renderStartBar(); });
+  $('#cfg-outdir')?.addEventListener('input', (e) => { cfg.outputDir = e.target.value; renderStartBar(); });
+  $('#btn-edit-outdir')?.addEventListener('click', () => { state.editingOutDir = true; renderConfig(); $('#cfg-outdir')?.focus(); });
+  $('#btn-done-outdir')?.addEventListener('click', () => { state.editingOutDir = false; renderConfig(); });
   $('#btn-open-outdir')?.addEventListener('click', () => {
     const dir = cfg.outputDir.trim() || state.settings?.output_dir || '';
     if (dir) api.openDirectory(dir).catch((e) => toast('err', `打开目录失败：${e}`));
@@ -1331,6 +1371,9 @@ function renderRoutes() {
     b.disabled = true;
     try { await api.stopRoute(b.dataset.stop); } catch (e) { toast('err', `停止失败：${e}`); b.disabled = false; }
   }));
+  $$('[data-reveal]', mount).forEach((b) => b.addEventListener('click', () => {
+    api.revealFile(b.dataset.reveal).catch((e) => toast('err', `打开位置失败：${e}`));
+  }));
   $$('[data-dismiss]', mount).forEach((b) => b.addEventListener('click', () => {
     state.routes.delete(b.dataset.dismiss);
     renderRoutes();
@@ -1393,6 +1436,7 @@ function routeCard(r) {
     ? `<div class="notice warn" style="margin:6px 0;">${esc(r.captureWarning.code)}：${esc(r.captureWarning.message)}</div>`
     : '';
 
+  const firstPath = r.state === 'done' ? (r.paths || [r.path]).filter(Boolean)[0] : '';
   return `
     <div class="route-card ${cls}">
       <div class="route-head">
@@ -1410,6 +1454,7 @@ function routeCard(r) {
       <div class="route-foot">
         <span class="spacer"></span>
         ${running ? `<button class="btn-sm btn-rec" data-stop="${r.id}">停止</button>` : ''}
+        ${firstPath ? `<button class="btn-sm btn-ghost" data-reveal="${esc(firstPath)}">打开位置</button>` : ''}
         ${['done', 'failed'].includes(r.state) ? `<button class="btn-sm btn-ghost" data-dismiss="${r.id}">移除</button>` : ''}
       </div>
     </div>`;
@@ -1553,61 +1598,22 @@ subscribeEvents((evt) => {
 });
 
 // ---------------------------------------------------------------------------
-// 截图视图
+// 副视图代理（截图 / 合并 / 设置 / 关于 → ui/views.js）
 // ---------------------------------------------------------------------------
-function renderScreenshotView() {
-  renderShotLists();
-  renderShotHistory();
-}
-
-function renderShotLists() {
-  const mon = $('#shot-monitors');
-  const win = $('#shot-windows');
-  if (!mon || !win) return;
-  mon.innerHTML = state.monitors.length
-    ? state.monitors.map((m) => `
-      <div class="shot-row">
-        <span class="main"><span class="name">${esc(m.name)}${m.primary ? '（主）' : ''}</span>
-        <span class="meta" style="display:block;">${m.width}×${m.height}</span></span>
-        <button class="btn-sm" data-shot-monitor="${m.index}">截图</button>
-      </div>`).join('')
-    : `<div class="empty">${ICONS.inbox}<br>${state.targetsLoading ? '加载中…' : '未发现显示器（先在录制页刷新）'}</div>`;
-  win.innerHTML = state.windows.length
-    ? state.windows.map((w) => `
-      <div class="shot-row">
-        <span class="main"><span class="name">${esc(w.title)}</span>
-        <span class="meta" style="display:block;">${esc(w.app_name)} · ${esc(w.process_name)}</span></span>
-        <button class="btn-sm" data-shot-window="${w.hwnd}">截图</button>
-      </div>`).join('')
-    : `<div class="empty">${ICONS.inbox}<br>${state.targetsLoading ? '加载中…' : '未发现窗口（先在录制页刷新）'}</div>`;
-
-  $$('[data-shot-monitor]').forEach((b) => b.addEventListener('click', () => doScreenshot({ kind: 'monitor', index: Number(b.dataset.shotMonitor) }, b)));
-  $$('[data-shot-window]').forEach((b) => b.addEventListener('click', () => doScreenshot({ kind: 'window', hwnd: Number(b.dataset.shotWindow) }, b)));
-}
-
-async function doScreenshot(req, btn) {
-  if (btn) { btn.disabled = true; btn.innerHTML = '<span class="spin"></span>'; }
-  try {
-    const { path } = await api.takeScreenshot(req);
-    state.shotHistory.unshift({ path, when: Date.now(), kind: req.kind });
-    toast('ok', '截图已保存', path);
-    renderShotHistory();
-  } catch (e) {
-    toast('err', `截图失败：${e}`);
-  }
-  if (btn) { btn.disabled = false; btn.textContent = '截图'; }
-}
-
-function renderShotHistory() {
-  const el = $('#shot-history');
-  el.innerHTML = state.shotHistory.length
-    ? state.shotHistory.map((h) => `
-      <div class="history-item">
-        <span class="when">${fmtWhen(h.when)}</span>
-        <span class="path" title="${esc(h.path)}">${esc(h.path)}</span>
-      </div>`).join('')
-    : `<div class="empty">${ICONS.inbox}<br>本次会话还没有截图</div>`;
-}
+const views = window.SRViews?.create({
+  state, api, $, $$, esc, fmtWhen, fileStamp, ICONS,
+  toast, refreshTargets, enqueueSettingsWrite, applySettingsDefaults,
+}) || {
+  renderScreenshotView() {}, renderShotLists() {}, renderShotHistory() {},
+  renderMerge() {}, renderMergeList() {}, renderSettings() {}, renderAbout() {}, bindEvents() {},
+};
+const renderScreenshotView = () => views.renderScreenshotView();
+const renderShotLists = () => views.renderShotLists();
+const renderShotHistory = () => views.renderShotHistory();
+const renderMerge = () => views.renderMerge();
+const renderMergeList = () => views.renderMergeList();
+const renderSettings = () => views.renderSettings();
+const renderAbout = () => views.renderAbout();
 
 // AC-8 / AC-9：清除已确认未开录的区域目标（只移除区域，不触碰其他选中目标/在录路由/文件，
 // 并使任何在途请求代次失效，防迟到确认复活）。
@@ -1679,336 +1685,6 @@ $('#btn-region-record').addEventListener('click', async (e) => {
     btn.disabled = false;
   }
 });
-
-// 区域框选（REQ-8）：交互由后端全屏覆盖层窗口完成（label=region-overlay，
-// 加载 ui/region.html，负责选区绘制与 client→物理坐标换算）；此处只打开覆盖层。
-$('#btn-region-shot').addEventListener('click', async (e) => {
-  const btn = e.currentTarget;
-  btn.disabled = true;
-  try {
-    await api.openRegionOverlay();
-  } catch (err) {
-    toast('err', `无法打开区域截图覆盖层：${err}`);
-  } finally {
-    btn.disabled = false;
-  }
-});
-
-// ---------------------------------------------------------------------------
-// 合并视图
-// ---------------------------------------------------------------------------
-async function renderMerge() {
-  const list = $('#merge-list');
-  list.innerHTML = '<div class="skel"></div>'.repeat(3);
-  try { state.recentFiles = await api.recentRecordings(); } catch { state.recentFiles = []; }
-  if (!$('#merge-out').value && state.settings) {
-    // 合并产物固定 MKV（多视频轨；REQ-18），不随 output_container 变化。
-    $('#merge-out').value = `${state.settings.output_dir}\\merged_${fileStamp()}.mkv`;
-  }
-  renderMergeList();
-}
-
-function renderMergeList() {
-  const list = $('#merge-list');
-  const items = [
-    ...state.recentFiles.filter((f) => f.kind !== 'shot').map((f) => ({ path: f.path, meta: `${f.kind === 'audio' ? '音频' : '视频'} · ${fmtWhen(f.when)}` })),
-    ...state.merge.extra.map((p) => ({ path: p, meta: '手动添加' })),
-  ];
-  list.innerHTML = items.length
-    ? items.map((f, i) => {
-      const order = [...state.merge.picked].indexOf(f.path);
-      return `
-        <div class="history-item">
-          <input type="checkbox" data-merge-pick="${esc(f.path)}" ${state.merge.picked.has(f.path) ? 'checked' : ''} />
-          ${order >= 0 ? `<span class="merge-order">${order + 1}</span>` : ''}
-          <span class="path" title="${esc(f.path)}">${esc(f.path)}</span>
-          <span class="when">${f.meta}</span>
-        </div>`;
-    }).join('')
-    : `<div class="empty">${ICONS.inbox}<br>暂无可合并的录制文件；可在上方手动添加路径</div>`;
-
-  $$('[data-merge-pick]', list).forEach((cb) => cb.addEventListener('change', () => {
-    cb.checked ? state.merge.picked.add(cb.dataset.mergePick) : state.merge.picked.delete(cb.dataset.mergePick);
-    renderMergeList();
-  }));
-  $('#btn-merge').disabled = state.merge.picked.size < 2 || state.merge.running;
-}
-
-$('#merge-add-btn').addEventListener('click', () => {
-  const v = $('#merge-add-input').value.trim();
-  if (!v) return;
-  state.merge.extra.push(v);
-  state.merge.picked.add(v);
-  $('#merge-add-input').value = '';
-  renderMergeList();
-});
-
-$('#btn-merge').addEventListener('click', async () => {
-  const paths = [...state.merge.picked];
-  const out = $('#merge-out').value.trim();
-  if (!out) { toast('warn', '请填写输出路径'); return; }
-  if (paths.includes(out)) { toast('warn', '输出路径不能与输入文件相同'); return; }
-  state.merge.running = true;
-  state.merge.progress = 0;
-  $('#btn-merge').disabled = true;
-  $('#merge-progress').innerHTML = `
-    <div class="muted" style="font-size:12.5px;margin-bottom:6px;">合并中（流拷贝，不重编码）…</div>
-    <div class="progress indet"><i></i></div>`;
-  try {
-    const res = await api.mergeRecordings(paths, out);
-    $('#merge-progress').innerHTML = `<div class="notice info" style="margin:0;">合并完成<span class="mono" style="display:block;margin-top:4px;word-break:break-all;">${esc(res.out)}</span></div>`;
-    state.merge.picked.clear();
-    toast('ok', '合并完成', res.out);
-  } catch (e) {
-    $('#merge-progress').innerHTML = `<div class="notice err" style="margin:0;">合并失败：${esc(e)}（输入文件已保留）</div>`;
-    toast('err', `合并失败：${e}`);
-  }
-  state.merge.running = false;
-  renderMergeList();
-});
-
-// ---------------------------------------------------------------------------
-// 设置视图
-// ---------------------------------------------------------------------------
-function renderSettings() {
-  const s = state.settings;
-  const panel = $('#settings-panel');
-  if (!s) { panel.innerHTML = '<div class="skel"></div>'.repeat(4); return; }
-  const encs = state.caps?.encoders || [];
-  panel.innerHTML = `
-    <div class="field">
-      <label>输出目录</label>
-      <input type="text" id="set-outdir" value="${esc(s.output_dir)}" />
-      <div class="hint">录制分段临时目录位于输出卷内（&lt;输出目录&gt;\\.screenrec_tmp），保证收尾同卷提交。</div>
-    </div>
-    <div class="field-row">
-      <div class="field"><label>默认帧率</label>
-        <select id="set-fps">
-          <option value="30" ${s.fps === 30 ? 'selected' : ''}>30 fps</option>
-          <option value="60" ${s.fps === 60 ? 'selected' : ''}>60 fps</option>
-        </select>
-      </div>
-      <div class="field"><label>分段时长（秒）</label>
-        <input type="number" id="set-seg" min="1" max="60" value="${s.segment_secs}" />
-        <div class="hint">崩溃时最多丢失一个分段的时长。</div>
-      </div>
-    </div>
-    <div class="field">
-      <label>录制音频采样率</label>
-      <select id="set-sr">
-        <option value="44100" ${(s.audio_sample_rate || 48000) === 44100 ? 'selected' : ''}>44.1 kHz</option>
-        <option value="48000" ${(s.audio_sample_rate || 48000) === 48000 ? 'selected' : ''}>48 kHz（默认）</option>
-        <option value="88200" ${(s.audio_sample_rate || 48000) === 88200 ? 'selected' : ''}>88.2 kHz</option>
-        <option value="96000" ${(s.audio_sample_rate || 48000) === 96000 ? 'selected' : ''}>96 kHz</option>
-      </select>
-      <div class="hint" id="set-sample-rate-note">原生混音率查询中…</div>
-    </div>
-    <div class="field">
-      <label>默认音轨模式</label>
-      <select id="set-audiomode">
-        <option value="isolated" ${s.default_audio_mode === 'isolated' ? 'selected' : ''}>隔离（仅目标应用）</option>
-        <option value="all_tracks" ${s.default_audio_mode === 'all_tracks' ? 'selected' : ''}>全音轨（所有来源独立成轨）</option>
-      </select>
-    </div>
-    <div class="field">
-      <label>成品格式</label>
-      <select id="set-container">
-        <option value="mkv" ${(s.output_container || 'mkv') === 'mkv' ? 'selected' : ''}>MKV（默认）</option>
-        <option value="mp4" ${s.output_container === 'mp4' ? 'selected' : ''}>MP4</option>
-      </select>
-      <div class="hint">录制内部始终 MKV 分段（崩溃安全）；MP4 为收尾流拷贝；多音轨 MP4 播放器通常选一轨播放（不自动混音）。</div>
-    </div>
-    <div class="field">
-      <label>麦克风设备</label>
-      <select id="set-mic">
-        <option value="">不启用</option>
-        ${state.audioDevices.map((d) => `<option value="${esc(d.id)}" ${s.mic_device === d.id ? 'selected' : ''}>${esc(d.name)}</option>`).join('')}
-      </select>
-      ${state.audioDevices.length ? '' : '<div class="hint">未检测到麦克风设备或权限未允许。</div>'}
-    </div>
-    <div class="field">
-      <label>编码器</label>
-      <select id="set-enc">
-        <option value="auto" ${s.encoder === 'auto' ? 'selected' : ''}>自动（启动前探测：nvenc → qsv → amf → h264_mf）</option>
-        ${encs.map((e) => `<option value="${esc(e.name)}" ${s.encoder === e.name ? 'selected' : ''} ${e.available ? '' : 'disabled'}>${esc(e.name)}${e.available ? '' : '（本机不可用）'}</option>`).join('')}
-      </select>
-    </div>
-    <label class="check-row"><input type="checkbox" id="set-cursor" ${s.cursor ? 'checked' : ''} /><span>默认捕获光标</span></label>
-    <label class="check-row"><input type="checkbox" id="set-wgc-border" ${s.wgc_border !== false ? 'checked' : ''} /><span>显示 Windows 捕获黄框（Win11 可关闭）</span></label>
-    <div class="hint" style="margin:-6px 0 0 26px;">关闭后录制窗口/屏幕不显示系统黄色边框（仅 Windows 11 生效）；全局快捷键：Ctrl+Shift+R 一键开始/停止录制。</div>
-    <label class="check-row"><input type="checkbox" id="set-keep-segments" ${s.keep_segments ? 'checked' : ''} /><span>保留原始分段（调试/排查用）</span></label>
-    <div class="hint" style="margin:-6px 0 0 26px;">默认关闭：成品验证成功后自动清理 .screenrec_tmp 会话目录；录制失败时始终保留原段。</div>
-    <label class="check-row"><input type="checkbox" id="set-window-title" ${s.include_window_title_in_filename ? 'checked' : ''} /><span>成品文件名包含窗口标题</span></label>
-    <div class="hint" style="margin:-6px 0 0 26px;">默认关闭。开启后窗口标题（可能含文档名/聊天对象）会写入文件名。</div>
-    <div style="margin-top:18px;display:flex;gap:10px;align-items:center;">
-      <button class="btn-primary" id="btn-save-settings">保存设置</button>
-      <span id="settings-msg" class="muted" style="font-size:12.5px;"></span>
-    </div>`;
-
-  $('#btn-save-settings').addEventListener('click', async () => {
-    const form = {
-      output_dir: $('#set-outdir').value.trim(),
-      fps: Number($('#set-fps').value),
-      audio_sample_rate: Number($('#set-sr').value),
-      output_container: $('#set-container').value,
-      cursor: $('#set-cursor').checked,
-      default_audio_mode: $('#set-audiomode').value,
-      mic_device: $('#set-mic').value || null,
-      encoder: $('#set-enc').value,
-      segment_secs: Math.max(1, Number($('#set-seg').value) || 5),
-      keep_segments: $('#set-keep-segments').checked,
-      include_window_title_in_filename: $('#set-window-title').checked,
-      wgc_border: $('#set-wgc-border').checked,
-    };
-    const msg = $('#settings-msg');
-    try {
-      // REQ-4：在写队列内读取最新 Settings，保留表单未覆盖的字段（尤其 ack）。
-      await enqueueSettingsWrite(async () => {
-        const base = await api.getSettings();
-        const next = { ...base, ...form };
-        await api.setSettings(next);
-        state.settings = next;
-      });
-      applySettingsDefaults();
-      msg.textContent = '已保存';
-      toast('ok', '设置已保存');
-    } catch (e) {
-      msg.textContent = `保存失败：${e}`;
-      toast('err', `保存失败：${e}`);
-    }
-  });
-
-  // REQ-2 刷新时机：设置页打开 + 麦克风设备选择变更。未知/失败只在展示层降级，
-  // 不参与重采样比率推导，也不阻断录制（捕获侧另有 REQ-7 回退）。
-  $('#set-sr').addEventListener('change', () => renderSampleRateNote());
-  $('#set-mic').addEventListener('change', () => refreshSampleRates());
-  refreshSampleRates();
-}
-
-/// M19d1：About 页（版本/系统/FFmpeg 构建 + 固定 allowlist 文档懒加载）。
-async function renderAbout() {
-  const meta = $('#about-meta');
-  const docs = $('#about-docs');
-  const pre = $('#about-doc-text');
-  if (!meta || !docs || !pre) return;
-
-  if (!state.about.info && !state.about.loading) {
-    state.about.loading = true;
-    meta.textContent = '加载中…';
-    try {
-      state.about.info = await api.getAppInfo();
-    } catch (e) {
-      meta.textContent = '读取关于信息失败';
-      state.about.loading = false;
-      return;
-    }
-    state.about.loading = false;
-  }
-  if (!state.about.info) return;
-  const info = state.about.info;
-  meta.innerHTML = `
-    <div class="hint">版本：${esc(info.version || 'unknown')}</div>
-    <div class="hint">Windows：${esc(state.caps?.os_build || '未知')}</div>
-    <div class="hint">FFmpeg：${esc(info.ffmpeg_build || 'unknown')}</div>
-    <div class="hint">本版本只展示已随包的 FFmpeg 文档；第三方通知、EULA、隐私条款不在本页。</div>`;
-  docs.innerHTML = (info.docs || []).map((d) => `
-    <div class="hint" style="margin:8px 0;">
-      <button class="btn-sm btn-ghost" data-about-doc="${esc(d.id)}">${esc(d.title)}</button>
-      <span class="muted" style="font-size:12px;margin-left:8px;">${esc(d.status)} · ${Number(d.bytes) || 0} B</span>
-    </div>`).join('');
-  $$('#about-docs [data-about-doc]').forEach((btn) => {
-    btn.addEventListener('click', () => loadAboutDoc(btn.dataset.aboutDoc, false));
-  });
-  if (state.about.selected) loadAboutDoc(state.about.selected, true);
-}
-
-async function loadAboutDoc(id, quiet) {
-  const pre = $('#about-doc-text');
-  if (!pre) return;
-  pre.hidden = false;
-  pre.textContent = '加载中…';
-  try {
-    const doc = await api.readLegalDoc(id);
-    pre.textContent = doc.text;
-    state.about.selected = id;
-  } catch (e) {
-    pre.textContent = '文档不可用';
-    if (!quiet) toast('err', '读取文档失败');
-  }
-}
-
-/// 原生率展示（REQ-2）：渲染端点 / 麦克风 = 设备混音率；进程环回如实标注
-/// 「跟随引擎混音率（通常 48k）」；所选 > 已知原生率时提示升采样。
-function renderSampleRateNote() {
-  const note = $('#set-sample-rate-note');
-  if (!note) return;
-  const selected = Number($('#set-sr')?.value || state.settings?.audio_sample_rate || 48000);
-  const info = state.endpointRates;
-  const describe = (label, status, value, error) => {
-    if (status === 'loading') return `${label}：查询中…`;
-    if (status === 'error') return `${label}：未知（查询失败${error ? `：${error}` : ''}）`;
-    if (status === 'ok' && value) return `${label}：${value.rate} Hz（${value.device_name}）`;
-    if (status === 'unknown') return `${label}：未知`;
-    return `${label}：未查询`;
-  };
-  const parts = [];
-  parts.push(describe('渲染端点原生混音率', info.renderStatus, info.render, info.renderError));
-  const micDevice = $('#set-mic')?.value || null;
-  if (!micDevice) parts.push('麦克风采集：未启用');
-  else parts.push(describe('麦克风原生混音率', info.micStatus, info.mic, info.micError));
-  parts.push('进程环回：跟随引擎混音率（通常 48k）');
-
-  // 只使用「已知」原生率计算提示；未知/失败值不参与（REQ-2）。
-  const known = [];
-  if (info.renderStatus === 'ok' && info.render) {
-    known.push({ label: '渲染端点', rate: info.render.rate });
-  }
-  if (micDevice && info.micStatus === 'ok' && info.mic) {
-    known.push({ label: '麦克风', rate: info.mic.rate });
-  }
-  const exceeded = known.filter((k) => selected > k.rate);
-  if (exceeded.length) {
-    parts.push(`升采样（不提升真实音质）：所选 ${selected} Hz 高于${exceeded
-      .map((k) => `${k.label}原生 ${k.rate} Hz`)
-      .join('、')}。`);
-  }
-  note.textContent = parts.join(' ｜ ');
-}
-
-/// 查询当前渲染端点 + 所选麦克风设备原生混音率（并发；seq 防过期结果覆盖）。
-async function refreshSampleRates() {
-  const note = $('#set-sample-rate-note');
-  if (!note) return;
-  const micDevice = $('#set-mic')?.value || null;
-  const seq = ++state.endpointRates.seq;
-  state.endpointRates.micDevice = micDevice;
-  state.endpointRates.renderStatus = 'loading';
-  state.endpointRates.micStatus = micDevice ? 'loading' : 'idle';
-  state.endpointRates.renderError = null;
-  state.endpointRates.micError = null;
-  renderSampleRateNote();
-
-  const probe = async (deviceId) => {
-    try {
-      const value = await api.getEndpointMixRate(deviceId);
-      return value ? { status: 'ok', value } : { status: 'unknown', value: null };
-    } catch (e) {
-      return { status: 'error', value: null, error: String(e) };
-    }
-  };
-  const [render, mic] = await Promise.all([
-    probe(null),
-    micDevice ? probe(micDevice) : Promise.resolve({ status: 'idle', value: null }),
-  ]);
-  if (seq !== state.endpointRates.seq) return; // 过期结果（设备/页面已切换）
-  state.endpointRates.render = render.value;
-  state.endpointRates.renderStatus = render.status;
-  state.endpointRates.renderError = render.error || null;
-  state.endpointRates.mic = mic.value;
-  state.endpointRates.micStatus = mic.status;
-  state.endpointRates.micError = mic.error || null;
-  renderSampleRateNote();
-}
 
 function persistQuickPref(patch) {
   if (!state.settings || !api?.setSettings) return;
@@ -2162,6 +1838,24 @@ async function init() {
     }
   }).catch(() => {});
 
+  // 合并视图拖入 .mkv / .mp4 文件（Tauri tauri://drag-drop）
+  api.listenFileDrop?.((paths) => {
+    if (state.view !== 'merge' || !Array.isArray(paths) || !paths.length) return;
+    const valid = paths.filter((p) => /\.(mkv|mp4)$/i.test(p));
+    if (!valid.length) { toast('warn', '仅支持拖入 .mkv 或 .mp4 文件'); return; }
+    const existing = new Set([
+      ...state.recentFiles.map((f) => f.path),
+      ...state.merge.extra,
+    ]);
+    let added = 0;
+    for (const p of valid) {
+      if (!existing.has(p)) { state.merge.extra.push(p); existing.add(p); added++; }
+      state.merge.picked.add(p);
+    }
+    renderMergeList();
+    toast('ok', added ? `已拖入并勾选 ${added} 个文件` : `已勾选 ${valid.length} 个文件`);
+  }).catch(() => {});
+
   // 录制模式切换
   $$('#mode-tabs button').forEach((b) => b.addEventListener('click', () => {
     state.recordMode = b.dataset.mode;
@@ -2170,6 +1864,14 @@ async function init() {
     renderConfig();
     renderStartBar();
   }));
+  views.bindEvents();
+  $('#btn-clear-selected')?.addEventListener('click', () => {
+    state.selected.clear();
+    updateTargetList();
+    renderConfig();
+    refreshSizePlan();
+    renderStartBar();
+  });
   $('#btn-refresh').addEventListener('click', refreshTargets);
 }
 

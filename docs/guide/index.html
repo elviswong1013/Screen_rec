@@ -547,7 +547,7 @@
           <li><strong>勾选目标</strong>：在左侧「窗口」或「显示器」列表点击勾选 1 个或多个录制目标，或点顶部 <strong>框选区域录制</strong> 拖出矩形选区。</li>
           <li><strong>确认分辨率与画质</strong>：右侧选择输出分辨率档位（默认 <code>原始尺寸</code>，仅等比缩小不加黑边）、帧率（30 / 60 fps）与 6 档画质（6–80 Mbps）；修改后自动记忆，下次启动沿用。</li>
           <li><strong>开始与停止</strong>：点击 <strong>开始录制</strong>、按 <kbd>Ctrl</kbd>+<kbd>Enter</kbd>，或在任意全屏窗口下按全局快捷键 <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>R</kbd> 一键启停。</li>
-          <li><strong>查看与清理</strong>：录完后点输出目录旁的 <strong>打开目录</strong> 即可拉起资源管理器；任务卡片较多时点右上角 <strong>一键移除（N）</strong> 清理已结束卡片（不会删除视频文件）。</li>
+          <li><strong>查看与清理</strong>：录完、截图或合并完成后均可点击 <strong>打开位置</strong> 在资源管理器直接定位选中成品，点输出目录旁的 <strong>打开目录</strong> / <strong>修改</strong> 可打开或更改路径；任务卡片较多时点右上角 <strong>一键移除（N）</strong> 清理已结束卡片（不会删除视频文件）；不需要全局热键时可在「设置」关闭 <code>Ctrl+Shift+R</code> 立即释放系统占用。</li>
         </ol>
       </div>
 
@@ -555,8 +555,8 @@
         <h3>多目标独立录制与按进程树音轨隔离</h3>
         <ol class="steps">
           <li><strong>勾选多个目标</strong>：例如同时勾选一个浏览器窗口和一个本地播放器窗口；每路会生成独立的成品文件。</li>
-          <li><strong>选择音轨模式</strong>：
-            <br />• <strong>隔离（默认）</strong>：仅录每个窗口所属应用进程树的声音（+ 可选麦克风），互不串音、不录第三应用。
+          <li><strong>选择音轨模式</strong>（右栏分段开关）：
+            <br />• <strong>应用隔离（默认）</strong>：仅录每个窗口所属应用进程树的声音（+ 可选麦克风），互不串音、不录第三应用。
             <br />• <strong>全音轨</strong>：目标应用 + 系统混音 + 麦克风 + 追加应用，各自作为独立音轨写入容器，后期可单独静音或调音量。
           </li>
           <li><strong>独立生命周期</strong>：录制中可以只点某一张卡片上的 <strong>停止</strong>，其余路继续录制；某一路被关闭也不会打断其他路。</li>
@@ -588,7 +588,7 @@
         <h3>崩溃恢复与事后多轨 MKV 合并</h3>
         <ol class="steps">
           <li><strong>崩溃自动恢复</strong>：若录制中程序意外退出，重新打开 Screen_rec 后顶部会出现「发现未收尾的录制会话」横幅；点 <strong>收尾</strong> 即可将已写入的 5 秒分段拼接为完整成品（损失上界约为末尾未封口的一段 5s + δ）。</li>
-          <li><strong>多轨无损合并</strong>：切到左侧 <strong>合并</strong> 视图，勾选或添加 ≥ 2 个 MKV / MP4 成品，点合并即可用 <code>ffmpeg -c copy</code> 零重编码封装为一个多视频轨 + 多音轨的归档 MKV（允许各路分辨率与帧率不同）。</li>
+          <li><strong>多轨无损合并</strong>：切到左侧 <strong>合并</strong> 视图，直接将多个 <code>.mkv</code> / <code>.mp4</code> 文件拖入窗口（或勾选最近录制 / 手动添加 ≥ 2 个文件），点合并即可用 <code>ffmpeg -c copy</code> 零重编码封装为一个多视频轨 + 多音轨的归档 MKV（允许各路分辨率与帧率不同）。</li>
         </ol>
         <div class="callout">说明：合并是<strong>容器级多轨封装</strong>（便于归档与在 VLC/PotPlayer 切轨），不是拼画面或画中画。</div>
       </div>
@@ -655,8 +655,8 @@
   <script>
     // 1. 架构图交互高亮
     const archMeta = {
-      ui: ['ui/ WebView 前端', '纯原生 HTML/CSS/JS（零构建依赖）：负责目标勾选、008-B 整窗/网页内容区切换、6 档画质与分辨率档位实时预览、录制任务卡片与一键移除。'],
-      tauri: ['src-tauri/ 桌面宿主', 'Tauri 2 主进程：提供强类型 IPC 命令、settings.json 原子持久化、原生 RegisterHotKey 全局快捷键（Ctrl+Shift+R）、托盘菜单与 007 B3 区域边框状态机。'],
+      ui: ['ui/ WebView 前端', '纯原生 HTML/CSS/JS（零构建依赖）：app.js 聚焦录制与路由状态机，views.js 承载截图/合并/设置/关于副视图；支持 008-B Chrome/Edge 专属网页内容区切换、6 档画质、紧凑音轨分段开关、全局「打开位置」与合并拖拽导入。'],
+      tauri: ['src-tauri/ 桌面宿主', 'Tauri 2 主进程：提供强类型 IPC 命令（含 open_directory / reveal_file）、settings.json 原子持久化、可运行期开关释放的原生 RegisterHotKey 全局快捷键（Ctrl+Shift+R）、托盘菜单与 007 B3 区域边框状态机。'],
       enum: ['crates/sr-enum', '系统枚举与几何解析：窗口枚举、P4 物理显示器 HMONITOR 绑定证明、WASAPI 音频会话/渲染端点枚举，以及 008-B 纯 UIA 唯一顶层 Document 解析器。'],
       capture: ['crates/sr-capture', '视频捕获核心：每路独立 MTA 线程 + DispatcherQueue + 原生 WGC 帧池；复用帧缓冲执行精确裁剪与 SourceAspectConverter（Bilinear + BGRA→NV12）后写入命名管道。'],
       audio: ['crates/sr-audio', '音频捕获核心：WASAPI 进程树环回（INCLUDE_PROCESS_TREE）、系统默认端点、指定 HDMI/DP 渲染端点与麦克风采集，配合 QPC 漂移重采样输出 44.1k–96k f32le。'],

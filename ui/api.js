@@ -110,6 +110,7 @@ function makeReal() {
     probeCapabilities: () => invoke('probe_capabilities').then(normalizeProbe),
     planVideoSizes: (targets, resolutionCap) => invoke('plan_video_sizes', { targets, resolutionCap }),
     openDirectory: (path) => invoke('open_directory', { path }),
+    revealFile: (path) => invoke('reveal_file', { path }),
     listTargets: () => invoke('list_targets'),
     // M16/REQ-9：渲染端点枚举（device_id/friendly_name/mix_rate/is_active/container_id）。
     listRenderEndpoints: () => invoke('list_render_endpoints'),
@@ -158,6 +159,7 @@ function makeReal() {
     listenRegionTarget: (handler) => window.__TAURI__.event.listen('region_target_added', (event) => handler(event.payload)),
     listenRegionRecordCancelled: (handler) => window.__TAURI__.event.listen('region_record_cancelled', (event) => handler(event.payload)),
     listenGlobalToggle: (handler) => window.__TAURI__.event.listen('global_toggle_recording', () => handler()),
+    listenFileDrop: (handler) => window.__TAURI__.event.listen('tauri://drag-drop', (event) => handler(event.payload?.paths || [])),
     // mock 专属辅助在真实模式下的安全降级：
     recentRecordings: () => Promise.resolve([]),
   };
@@ -705,7 +707,11 @@ function makeMock() {
     async listenGlobalToggle() {
       return () => {};
     },
+    async listenFileDrop() {
+      return () => {};
+    },
     async openDirectory() {},
+    async revealFile() {},
   };
 
   function markRecoveryHandled(id) {

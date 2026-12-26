@@ -163,6 +163,12 @@ pub struct Settings {
         deserialize_with = "deserialize_lenient_true"
     )]
     pub wgc_border: bool,
+    /// 全局快捷键开关（Ctrl+Shift+R 一键开始/停止；默认 true）。
+    #[serde(
+        default = "default_cursor",
+        deserialize_with = "deserialize_lenient_true"
+    )]
+    pub global_hotkey_enabled: bool,
 }
 
 fn default_output_dir() -> String {
@@ -417,6 +423,7 @@ impl Default for Settings {
             region_quality: default_quality(),
             resolution_cap: default_resolution_cap(),
             wgc_border: true,
+            global_hotkey_enabled: true,
         }
     }
 }
@@ -562,6 +569,7 @@ mod tests {
             region_quality: "max".to_string(),
             resolution_cap: "1920".to_string(),
             wgc_border: false,
+            global_hotkey_enabled: false,
         };
         let json = serde_json::to_string(&s).expect("serialize");
         let back: Settings = serde_json::from_str(&json).expect("deserialize");
@@ -1122,6 +1130,23 @@ mod tests {
         let s = load_or_default(&dir);
         assert_eq!(s, Settings::default(), "M19c：损坏文件回退默认值行为不变");
         assert!(dir.join("settings.json").exists(), "默认值仍应写回存储位置");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn unit_settings_global_hotkey_enabled_default_and_round_trip() {
+        let missing: Settings = serde_json::from_str("{}").expect("parse empty json");
+        assert!(missing.global_hotkey_enabled, "缺字段默认启用全局快捷键");
+        let bad: Settings =
+            serde_json::from_str(r#"{"global_hotkey_enabled":"invalid"}"#).expect("lenient");
+        assert!(bad.global_hotkey_enabled, "坏类型应降级为 true");
+
+        let dir = temp_dir("hotkey-toggle");
+        let mut s = Settings::default();
+        s.global_hotkey_enabled = false;
+        save(&dir, &s).expect("save");
+        let loaded = load_or_default(&dir);
+        assert!(!loaded.global_hotkey_enabled, "false 应完整持久化");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
