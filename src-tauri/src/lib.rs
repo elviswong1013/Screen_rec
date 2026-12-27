@@ -95,7 +95,7 @@ fn set_global_hotkey_enabled(enabled: bool) {
     }
 }
 
-/// 全局快捷键（Ctrl+Shift+R 一键开始/停止录制；原生 RegisterHotKey，支持运行期真释放）。
+/// 全局快捷键（Ctrl+Shift+R 启停录制 · Ctrl+Shift+S 区域截图；原生 RegisterHotKey，支持运行期真释放）。
 fn spawn_global_hotkey(app: AppHandle) {
     std::thread::Builder::new()
         .name("sr-global-hotkey".into())
@@ -108,40 +108,60 @@ fn spawn_global_hotkey(app: AppHandle) {
             use windows::Win32::UI::WindowsAndMessaging::{
                 GetMessageW, PeekMessageW, MSG, PM_NOREMOVE, WM_HOTKEY,
             };
-            const HK_ID: i32 = 0x5352;
+            const HK_REC_ID: i32 = 0x5352;
+            const HK_SHOT_ID: i32 = 0x5353;
             const VK_R: u32 = 0x52;
+            const VK_S: u32 = 0x53;
             unsafe {
                 let mut msg = MSG::default();
                 let _ = PeekMessageW(&mut msg, None, 0, 0, PM_NOREMOVE);
                 GLOBAL_HOTKEY_TID.store(GetCurrentThreadId(), Ordering::Release);
 
-                let mut registered = false;
-                let sync_reg = |reg: &mut bool| {
+                let mut reg_rec = false;
+                let mut reg_shot = false;
+                let sync_reg = |rr: &mut bool, rs: &mut bool| {
                     let want = GLOBAL_HOTKEY_ENABLED.load(Ordering::Acquire);
-                    if want && !*reg {
-                        *reg = RegisterHotKey(
-                            None,
-                            HK_ID,
-                            MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT,
-                            VK_R,
-                        )
-                        .is_ok();
-                    } else if !want && *reg {
-                        let _ = UnregisterHotKey(None, HK_ID);
-                        *reg = false;
+                    let mods = MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT;
+                    if want {
+                        if !*rr {
+                            *rr = RegisterHotKey(None, HK_REC_ID, mods, VK_R).is_ok();
+                        }
+                        if !*rs {
+                            *rs = RegisterHotKey(None, HK_SHOT_ID, mods, VK_S).is_ok();
+                        }
+                    } else {
+                        if *rr {
+                            let _ = UnregisterHotKey(None, HK_REC_ID);
+                            *rr = false;
+                        }
+                        if *rs {
+                            let _ = UnregisterHotKey(None, HK_SHOT_ID);
+                            *rs = false;
+                        }
                     }
                 };
-                sync_reg(&mut registered);
+                sync_reg(&mut reg_rec, &mut reg_shot);
 
                 while GetMessageW(&mut msg, None, 0, 0).as_bool() {
-                    if msg.message == WM_HOTKEY && msg.wParam.0 as i32 == HK_ID {
-                        let _ = app.emit("global_toggle_recording", ());
+                    if msg.message == WM_HOTKEY {
+                        match msg.wParam.0 as i32 {
+                            HK_REC_ID => {
+                                let _ = app.emit("global_toggle_recording", ());
+                            }
+                            HK_SHOT_ID => {
+                                let _ = app.emit("global_region_screenshot", ());
+                            }
+                            _ => {}
+                        }
                     } else if msg.message == WM_APP_SYNC_HOTKEY {
-                        sync_reg(&mut registered);
+                        sync_reg(&mut reg_rec, &mut reg_shot);
                     }
                 }
-                if registered {
-                    let _ = UnregisterHotKey(None, HK_ID);
+                if reg_rec {
+                    let _ = UnregisterHotKey(None, HK_REC_ID);
+                }
+                if reg_shot {
+                    let _ = UnregisterHotKey(None, HK_SHOT_ID);
                 }
             }
         })
@@ -494,6 +514,7 @@ pub fn run() {
             commands::plan_video_sizes,
             commands::open_directory,
             commands::reveal_file,
+            commands::pick_directory,
             commands::list_targets,
             commands::list_audio_sources,
             commands::list_audio_devices,
@@ -503,6 +524,9 @@ pub fn run() {
             commands::get_endpoint_mix_rate,
             // §3.3 录制/停止（全成功或回滚；停止返回「已请求停止」）
             commands::start_routes,
+            commands::pause_route,
+            commands::resume_route,
+            commands::schedule_auto_stop,
             commands::stop_route,
             commands::stop_all,
             commands::start_audio_only,

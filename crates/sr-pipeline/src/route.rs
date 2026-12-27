@@ -277,6 +277,22 @@ static ROUTE_SEQ: AtomicU32 = AtomicU32::new(0);
 
 /// 007/REQ-6 §3.3：停捕获开始标记 + 单一 one-shot 停捕获 hook 槽位
 /// （`Default` = 未开始、无 hook；hook 在生命周期锁**外**执行，重入注册不死锁）。
+/// 录制中单轨音频电平回调（`track_idx` 从 0 计，`rms` 归一化至 `[0.0, 1.0]`）。
+pub type LevelSink = Arc<dyn Fn(usize, f32) + Send + Sync>;
+
+/// 计算交错 f32 PCM 帧的 RMS 电平（归一化至 `[0.0, 1.0]`）。
+pub fn pcm_rms(samples: &[f32]) -> f32 {
+    if samples.is_empty() {
+        return 0.0;
+    }
+    let mut sum = 0.0f64;
+    for &s in samples {
+        let v = s as f64;
+        sum += v * v;
+    }
+    ((sum / samples.len() as f64).sqrt() as f32).clamp(0.0, 1.0)
+}
+
 #[derive(Default)]
 struct CaptureStoppingState {
     begun: bool,
@@ -285,6 +301,10 @@ struct CaptureStoppingState {
 
 struct Shared {
     stop: AtomicBool,
+    /// 无缝暂停标记：true 时视频跳槽不写管道、音频排空丢弃，零重启零漂移。
+    paused: AtomicBool,
+    /// 录制中实时音频电平回调（≤10Hz 节流由上游 ChannelHub 负责）。
+    level_sink: Mutex<Option<LevelSink>>,
     /// M16/REQ-12：端点失效等路级停止原因（首因生效；进入快照/终态事件）。
     stop_notice: Mutex<Option<StopNotice>>,
     /// M18/REQ-24：区域生产者失效闩锁（WGC on_closed/尺寸变化；worker 结束后重读）。
@@ -324,6 +344,13 @@ struct Shared {
 }
 
 impl Shared {
+    fn emit_level(&self, track: usize, rms: f32) {
+        let cb = self.level_sink.lock().ok().and_then(|g| g.clone());
+        if let Some(cb) = cb {
+            cb(track, rms);
+        }
+    }
+
     fn set_result(&self, outcome: Result<Finalized, RouteError>) {
         let mut guard = self.result.lock().expect("route 结果锁");
         if guard.is_none() {
@@ -424,7 +451,25 @@ impl RouteHandle {
     /// 非阻塞析构（仅置标志位，不加锁）。
     pub fn request_stop(&self) {
         self.shared.stop_notice();
+        self.shared.paused.store(false, Ordering::Release);
         self.shared.stop.store(true, Ordering::Release);
+    }
+
+    /// 绑定实时音频电平回调（可在启动后随时设置）。
+    pub fn set_level_sink(&self, sink: LevelSink) {
+        if let Ok(mut g) = self.shared.level_sink.lock() {
+            *g = Some(sink);
+        }
+    }
+
+    /// 切换暂停/继续（仅控制读写门控，不重启 FFmpeg）。
+    pub fn set_paused(&self, paused: bool) {
+        self.shared.paused.store(paused, Ordering::Release);
+    }
+
+    /// 当前是否处于暂停态。
+    pub fn is_paused(&self) -> bool {
+        self.shared.paused.load(Ordering::Acquire)
     }
 
     /// 007/REQ-7 §3.3：带原因停止——经 [`Shared::set_stop_notice`] 单一仲裁器
@@ -655,6 +700,11 @@ impl SlotSender {
                     if diag {
                         max_late_ms =
                             max_late_ms.max(Instant::now().saturating_duration_since(target).as_secs_f64() * 1e3);
+                    }
+                    // 暂停期间跳槽不写管道且不推进视频帧计数（音频侧同步冻结，零漂移）。
+                    if shared.paused.load(Ordering::Acquire) {
+                        k += 1;
+                        continue;
                     }
                     // 该槽发送「当前最近帧」（新鲜或重复；无帧产出跳过——首帧前为启动间隙）。
                     if let Some(frame) = latest.get() {
@@ -1303,6 +1353,8 @@ pub struct AudioOnlyFinalized {
 
 struct AudioOnlyShared {
     stop: Arc<AtomicBool>,
+    paused: Arc<AtomicBool>,
+    level_sink: Arc<Mutex<Option<LevelSink>>>,
     result: Mutex<Option<Result<AudioOnlyFinalized, RouteError>>>,
     cond: Condvar,
 }
@@ -1326,7 +1378,25 @@ pub struct AudioOnlyHandle {
 impl AudioOnlyHandle {
     /// 「已请求停止」：立即返回；写线程在后台停采集并封口 WAV。
     pub fn request_stop(&self) {
+        self.shared.paused.store(false, Ordering::Release);
         self.shared.stop.store(true, Ordering::Release);
+    }
+
+    /// 绑定实时音频电平回调（`track_idx` 对应 `sources` 顺序）。
+    pub fn set_level_sink(&self, sink: LevelSink) {
+        if let Ok(mut g) = self.shared.level_sink.lock() {
+            *g = Some(sink);
+        }
+    }
+
+    /// 切换纯录音暂停/继续。
+    pub fn set_paused(&self, paused: bool) {
+        self.shared.paused.store(paused, Ordering::Release);
+    }
+
+    /// 当前是否处于暂停态。
+    pub fn is_paused(&self) -> bool {
+        self.shared.paused.load(Ordering::Acquire)
     }
 
     /// 等待成品（各来源 WAV 封口完成）；超时返回 `WaitTimeout`。
@@ -1511,6 +1581,8 @@ pub fn start_audio_only_with_options_and_rate(
     }
 
     // 写线程：写线程独占流（任一退出路径先停采集；停止 → 封口 → 记录路径）。
+    let paused = Arc::new(AtomicBool::new(false));
+    let level_sink: Arc<Mutex<Option<LevelSink>>> = Arc::new(Mutex::new(None));
     let mut streams_opt: Vec<Option<(LoopbackStream, sr_audio::wasapi::CaptureFormat)>> =
         streams.into_iter().map(Some).collect();
     let mut wav_paths: Vec<PathBuf> = Vec::new();
@@ -1521,9 +1593,22 @@ pub fn start_audio_only_with_options_and_rate(
             .and_then(|s| s.take())
             .expect("采集流与写计划同长");
         let stop_flag = stop.clone();
+        let paused_flag = paused.clone();
+        let sink_ref = level_sink.clone();
         let spawn = std::thread::Builder::new()
             .name(format!("sr-audio-only-{i}"))
-            .spawn(move || audio_only_writer(stream, capture_format, writer, stop_flag, out_rate));
+            .spawn(move || {
+                audio_only_writer(
+                    i,
+                    stream,
+                    capture_format,
+                    writer,
+                    stop_flag,
+                    paused_flag,
+                    sink_ref,
+                    out_rate,
+                )
+            });
         match spawn {
             Ok(h) => {
                 wav_paths.push(path);
@@ -1550,6 +1635,8 @@ pub fn start_audio_only_with_options_and_rate(
     // 协调线程：等停止请求 → join 全部写线程（各自已封口）→ 安全提交成品。
     let shared = Arc::new(AudioOnlyShared {
         stop,
+        paused,
+        level_sink,
         result: Mutex::new(None),
         cond: Condvar::new(),
     });
@@ -1639,11 +1726,15 @@ fn commit_audio_only(
 
 /// 单来源 WAV 写线程：收包 → 重采样（捕获率 → 输出率）→ 补零/写样本；停止请求 →
 /// 停采集 → 冲刷重采样尾部 → 封口（停止即成品）。
+#[allow(clippy::too_many_arguments)]
 fn audio_only_writer(
+    track_idx: usize,
     stream: LoopbackStream,
     capture_format: sr_audio::wasapi::CaptureFormat,
     mut writer: WavWriter,
     stop: Arc<AtomicBool>,
+    paused: Arc<AtomicBool>,
+    level_sink: Arc<Mutex<Option<LevelSink>>>,
     out_rate: u32,
 ) -> Result<(), String> {
     let channels = capture_format.channels as usize;
@@ -1693,6 +1784,16 @@ fn audio_only_writer(
                 .recv_timeout(Duration::from_millis(200))
             {
                 Some(StreamEvent::Pcm { plan, samples }) => {
+                    let cb = level_sink.lock().ok().and_then(|g| g.clone());
+                    if paused.load(Ordering::Acquire) {
+                        if let Some(cb) = cb {
+                            cb(track_idx, 0.0);
+                        }
+                        continue;
+                    }
+                    if let Some(cb) = cb {
+                        cb(track_idx, pcm_rms(samples.as_slice()));
+                    }
                     write_block(
                         &mut writer,
                         &mut resampler,
@@ -2525,6 +2626,8 @@ fn launch_prepared_route(
 
     let shared = Arc::new(Shared {
         stop: AtomicBool::new(false),
+        paused: AtomicBool::new(false),
+        level_sink: Mutex::new(None),
         stop_notice: Mutex::new(None),
         region_loss: region_watch.as_ref().map(|w| w.loss.clone()),
         // 007 §3.3：区域显示器标签（首因提升 endpoint 来源）+ 停捕获状态/hook 槽位。
@@ -2745,6 +2848,10 @@ fn launch_prepared_route(
                             .recv_timeout(Duration::from_millis(200))
                         {
                             Some(StreamEvent::Pcm { plan, samples }) => {
+                                if shared_for_writer.paused.load(Ordering::Acquire) {
+                                    shared_for_writer.emit_level(k, 0.0);
+                                    continue;
+                                }
                                 if base_video.is_none() {
                                     base_video = Some(writer_frames.load(Ordering::Acquire));
                                     base_rel_hns = drift_timeline
@@ -2764,6 +2871,7 @@ fn launch_prepared_route(
                                     let out = resampler.process(&block);
                                     device_frames += (pad_frames + payload_frames) as u64;
                                     if !out.is_empty() {
+                                        shared_for_writer.emit_level(k, pcm_rms(&out));
                                         let t_write = diag_on.then(Instant::now);
                                         if let Err(e) = writer_pipe.write_all(&bytes_of_f32(&out)) {
                                             record_send_error(&shared_for_writer, &e);
@@ -4118,6 +4226,8 @@ mod tests {
                 let region_loss = region.map(|(_, latch)| latch);
                 Arc::new(Shared {
                     stop: AtomicBool::new(false),
+                    paused: AtomicBool::new(false),
+                    level_sink: Mutex::new(None),
                     stop_notice: Mutex::new(None),
                     region_loss,
                     region_display_name,
@@ -4612,6 +4722,23 @@ mod tests {
                 res.is_err(),
                 "REQ-6/§3.3：未决收尾（join 后仍 WaitTimeout）不得报告回滚成功（得到 {res:?}）"
             );
+        }
+
+        #[test]
+        fn unit_pcm_rms_and_pause_semantics() {
+            assert_eq!(pcm_rms(&[]), 0.0);
+            assert_eq!(pcm_rms(&[0.0, 0.0, 0.0]), 0.0);
+            assert!((pcm_rms(&[0.5, -0.5, 0.5, -0.5]) - 0.5).abs() < 1e-6);
+            assert_eq!(pcm_rms(&[2.5, -2.5]), 1.0);
+
+            let root = lifecycle_root("pause-flag");
+            let shared = Shared::for_lifecycle_tests("pause", &root, None);
+            let handle = RouteHandle { shared };
+            assert!(!handle.is_paused());
+            handle.set_paused(true);
+            assert!(handle.is_paused());
+            handle.request_stop();
+            assert!(!handle.is_paused(), "请求停止必须自动解除暂停");
         }
     }
 }

@@ -1,0 +1,85 @@
+name: CI & Portable Release
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  check-and-test:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain (from rust-toolchain.toml)
+        uses: dtolnay/rust-toolchain@master
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Check JS & Guide syntax
+        shell: pwsh
+        run: |
+          node --check ui/views.js
+          node --check ui/app.js
+          node -e "const fs=require('fs');const h=fs.readFileSync('docs/guide/index.html','utf8');new Function(h.match(/<script>([\s\S]*?)<\/script>/)[1]);"
+
+      - name: Rust unit & compile checks
+        shell: pwsh
+        run: cargo test --workspace --exclude sr-itests
+
+      - name: Compile integration tests (sr-itests)
+        shell: pwsh
+        run: cargo test -p sr-itests --no-run
+
+      - name: UI & headless Chrome tests
+        shell: pwsh
+        run: node tests/ui/region_controls.test.cjs
+
+  release-portable:
+    needs: check-and-test
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@master
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build release binary
+        shell: pwsh
+        run: cargo build --release -p screen-rec
+
+      - name: Package portable zip
+        shell: pwsh
+        run: |
+          $out = "dist\Screen_rec-portable"
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+          Copy-Item "target\release\screen-rec.exe" $out -Force
+          if (Test-Path "tools\ffmpeg\ffmpeg.exe") {
+            New-Item -ItemType Directory -Force -Path "$out\ffmpeg" | Out-Null
+            Copy-Item "tools\ffmpeg\ffmpeg.exe", "tools\ffmpeg\ffprobe.exe" "$out\ffmpeg" -Force
+          }
+          if (Test-Path "src-tauri\resources\licenses") {
+            Copy-Item "src-tauri\resources\licenses" "$out\licenses" -Recurse -Force
+          }
+          Compress-Archive -Path "$out\*" -DestinationPath "dist\Screen_rec-portable-windows-x64.zip" -Force
+
+      - name: Upload portable artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Screen_rec-portable-windows-x64
+          path: dist/Screen_rec-portable-windows-x64.zip

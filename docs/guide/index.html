@@ -546,8 +546,8 @@
           <li><strong>启动应用</strong>：双击 <code>dist\Screen_rec-portable\screen-rec.exe</code>（或开发态运行 <code>.\tools\run-l2-default-desktop.ps1 -Batch B3</code>）。</li>
           <li><strong>勾选目标</strong>：在左侧「窗口」或「显示器」列表点击勾选 1 个或多个录制目标，或点顶部 <strong>框选区域录制</strong> 拖出矩形选区。</li>
           <li><strong>确认分辨率与画质</strong>：右侧选择输出分辨率档位（默认 <code>原始尺寸</code>，仅等比缩小不加黑边）、帧率（30 / 60 fps）与 6 档画质（6–80 Mbps）；修改后自动记忆，下次启动沿用。</li>
-          <li><strong>开始与停止</strong>：点击 <strong>开始录制</strong>、按 <kbd>Ctrl</kbd>+<kbd>Enter</kbd>，或在任意全屏窗口下按全局快捷键 <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>R</kbd> 一键启停。</li>
-          <li><strong>查看与清理</strong>：录完、截图或合并完成后均可点击 <strong>打开位置</strong> 在资源管理器直接定位选中成品，点输出目录旁的 <strong>打开目录</strong> / <strong>修改</strong> 可打开或更改路径；任务卡片较多时点右上角 <strong>一键移除（N）</strong> 清理已结束卡片（不会删除视频文件）；不需要全局热键时可在「设置」关闭 <code>Ctrl+Shift+R</code> 立即释放系统占用。</li>
+          <li><strong>开始、暂停与自动停止</strong>：点击 <strong>开始录制</strong>、按 <kbd>Ctrl</kbd>+<kbd>Enter</kbd>，或在任意窗口按 <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>R</kbd> 一键启停；录制前可在右栏选择 <strong>定时自动停止</strong>（30 秒至 1 小时或自定义分钟，隐藏到托盘仍准时停止，暂停时自动冻结计时）；录制中卡片实时显示每条音轨电平条，可随时点 <strong>暂停</strong> / <strong>继续</strong>。</li>
+          <li><strong>查看与清理</strong>：输出目录支持点 <strong>浏览…</strong> 弹窗选择；录完、截图（支持全局 <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd>）或合并完成后均可点击 <strong>打开位置</strong> 定位选中成品；不需要全局热键时可在「设置」关闭立即释放系统占用。</li>
         </ol>
       </div>
 
@@ -618,7 +618,8 @@
           <table>
             <thead><tr><th>操作</th><th>快捷键 / 路径</th></tr></thead>
             <tbody>
-              <tr><td>全局一键开始 / 全部停止</td><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>R</kbd>（任意窗口生效）</td></tr>
+              <tr><td>全局一键开始 / 全部停止</td><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>R</kbd>（任意窗口生效，可在设置关闭）</td></tr>
+              <tr><td>全局区域截图</td><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd>（任意窗口生效，可在设置关闭）</td></tr>
               <tr><td>主窗口内开始录制</td><td><kbd>Ctrl</kbd>+<kbd>Enter</kbd></td></tr>
               <tr><td>刷新目标列表</td><td><kbd>Ctrl</kbd>+<kbd>R</kbd></td></tr>
               <tr><td>取消区域框选</td><td><kbd>Esc</kbd> 或点击顶部「取消」按钮</td></tr>

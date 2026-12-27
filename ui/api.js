@@ -111,6 +111,7 @@ function makeReal() {
     planVideoSizes: (targets, resolutionCap) => invoke('plan_video_sizes', { targets, resolutionCap }),
     openDirectory: (path) => invoke('open_directory', { path }),
     revealFile: (path) => invoke('reveal_file', { path }),
+    pickDirectory: (initial = null) => invoke('pick_directory', { initial }),
     listTargets: () => invoke('list_targets'),
     // M16/REQ-9：渲染端点枚举（device_id/friendly_name/mix_rate/is_active/container_id）。
     listRenderEndpoints: () => invoke('list_render_endpoints'),
@@ -121,6 +122,9 @@ function makeReal() {
     getEndpointMixRate: (deviceId) => invoke('get_endpoint_mix_rate', { deviceId: deviceId ?? null }),
     // `_ui_*` 字段为 mock 展示用元数据（标签/音轨名），发送前剥离，避免污染契约。
     startRoutes: (routes) => invoke('start_routes', { routes: stripUiMeta(routes) }),
+    pauseRoute: (routeId) => invoke('pause_route', { routeId }),
+    resumeRoute: (routeId) => invoke('resume_route', { routeId }),
+    scheduleAutoStop: (routeIds, secs) => invoke('schedule_auto_stop', { routeIds, secs }),
     stopRoute: (routeId) => invoke('stop_route', { routeId }),
     stopAll: () => invoke('stop_all'),
     // 后端为单批次扁平参数 {sources, outputDir?}，一次会话 N 源 → N 个共享 handle 的 route id；
@@ -159,6 +163,7 @@ function makeReal() {
     listenRegionTarget: (handler) => window.__TAURI__.event.listen('region_target_added', (event) => handler(event.payload)),
     listenRegionRecordCancelled: (handler) => window.__TAURI__.event.listen('region_record_cancelled', (event) => handler(event.payload)),
     listenGlobalToggle: (handler) => window.__TAURI__.event.listen('global_toggle_recording', () => handler()),
+    listenGlobalRegionShot: (handler) => window.__TAURI__.event.listen('global_region_screenshot', () => handler()),
     listenFileDrop: (handler) => window.__TAURI__.event.listen('tauri://drag-drop', (event) => handler(event.payload?.paths || [])),
     // mock 专属辅助在真实模式下的安全降级：
     recentRecordings: () => Promise.resolve([]),
@@ -707,11 +712,24 @@ function makeMock() {
     async listenGlobalToggle() {
       return () => {};
     },
+    async listenGlobalRegionShot() {
+      return () => {};
+    },
     async listenFileDrop() {
       return () => {};
     },
     async openDirectory() {},
     async revealFile() {},
+    async pickDirectory() { return null; },
+    async pauseRoute(routeId) {
+      const entry = routes.get(routeId);
+      if (entry) { entry.revision++; emit({ event: 'route_state', id: routeId, state: 'paused', ...routeEventMeta(entry) }); }
+    },
+    async resumeRoute(routeId) {
+      const entry = routes.get(routeId);
+      if (entry) { entry.revision++; emit({ event: 'route_state', id: routeId, state: 'recording', ...routeEventMeta(entry) }); }
+    },
+    async scheduleAutoStop() {},
   };
 
   function markRecoveryHandled(id) {

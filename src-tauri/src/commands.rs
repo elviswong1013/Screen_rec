@@ -53,8 +53,10 @@ use crate::region_border::{
 use crate::settings::{AudioMode, EncoderSetting, Settings};
 use crate::SettingsState;
 
-/// 路由运行状态（事件/快照的 `state` 字段）：recording → stopping → finalized | failed。
+/// 路由运行状态（事件/快照的 `state` 字段）：recording ↔ paused → stopping → finalized | failed。
 pub const STATE_RECORDING: &str = "recording";
+/// 已暂停（视频跳槽不写管道、音频排空丢弃，零重启零漂移）。
+pub const STATE_PAUSED: &str = "paused";
 /// 已请求停止（`request_stop` 已返回；成品经 `route_finalized` 通知，REQ-31）。
 pub const STATE_STOPPING: &str = "stopping";
 /// 已收尾（`route_finalized` 携带成品路径）。
@@ -748,6 +750,24 @@ impl ActiveRoute {
         }
     }
 
+    fn set_level_sink(&self, sink: route::LevelSink) {
+        match self {
+            Self::Video(h) => h.set_level_sink(sink),
+            Self::AudioOnly(h) => h.set_level_sink(sink),
+            #[cfg(test)]
+            Self::Fake(_) => {}
+        }
+    }
+
+    fn set_paused(&self, paused: bool) {
+        match self {
+            Self::Video(h) => h.set_paused(paused),
+            Self::AudioOnly(h) => h.set_paused(paused),
+            #[cfg(test)]
+            Self::Fake(_) => {}
+        }
+    }
+
     /// 007：带原因请求停止（仅视频路有效，不覆盖已有更早首因）。
     fn request_stop_with_notice(&self, notice: StopNotice) {
         match self {
@@ -1135,7 +1155,7 @@ impl CommandsState {
         {
             let mut routes = self.routes.lock().expect("路由表锁");
             for (id, slot) in routes.iter_mut() {
-                if slot.state != STATE_RECORDING {
+                if slot.state != STATE_RECORDING && slot.state != STATE_PAUSED {
                     continue;
                 }
                 slot.state = STATE_STOPPING.to_string();
@@ -1872,6 +1892,68 @@ pub async fn reveal_file(path: String) -> Result<(), String> {
     Ok(())
 }
 
+/// 原生 Windows 文件夹选择框（Win32 `IFileOpenDialog` + `FOS_PICKFOLDERS`；零新依赖）。
+/// 用户取消返回 `Ok(None)`。
+#[tauri::command]
+pub async fn pick_directory(initial: Option<String>) -> Result<Option<String>, String> {
+    blocking(move || {
+        use windows::core::{Interface, HSTRING};
+        use windows::Win32::Foundation::ERROR_CANCELLED;
+        use windows::Win32::System::Com::{
+            CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_INPROC_SERVER,
+            COINIT_APARTMENTTHREADED,
+        };
+        use windows::Win32::UI::Shell::{
+            FileOpenDialog, IFileOpenDialog, IShellItem, SHCreateItemFromParsingName,
+            FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, SIGDN_FILESYSPATH,
+        };
+        unsafe {
+            let com_ok = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
+            let result = (|| -> Result<Option<String>, String> {
+                let dialog: IFileOpenDialog =
+                    CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)
+                        .map_err(|e| invalid("E_INTERNAL", format!("创建文件夹选择器失败：{e}")))?;
+                let opts = dialog
+                    .GetOptions()
+                    .map_err(|e| invalid("E_INTERNAL", format!("读取选择器选项失败：{e}")))?;
+                dialog
+                    .SetOptions(opts | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM)
+                    .map_err(|e| invalid("E_INTERNAL", format!("设置选择器选项失败：{e}")))?;
+                if let Some(dir) = initial.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                    if PathBuf::from(dir).is_dir() {
+                        let wide = HSTRING::from(dir);
+                        if let Ok(folder) =
+                            SHCreateItemFromParsingName::<_, _, IShellItem>(&wide, None)
+                        {
+                            let _ = dialog.SetFolder(&folder);
+                        }
+                    }
+                }
+                match dialog.Show(None) {
+                    Ok(()) => {}
+                    Err(e) if e.code() == ERROR_CANCELLED.to_hresult() => return Ok(None),
+                    Err(e) => return Err(invalid("E_INTERNAL", format!("文件夹选择器失败：{e}"))),
+                }
+                let item = dialog
+                    .GetResult()
+                    .map_err(|e| invalid("E_INTERNAL", format!("读取所选目录失败：{e}")))?;
+                let pwstr = item
+                    .GetDisplayName(SIGDN_FILESYSPATH)
+                    .map_err(|e| invalid("E_INTERNAL", format!("解析目录路径失败：{e}")))?;
+                let path = pwstr.to_string().ok();
+                CoTaskMemFree(Some(pwstr.0 as *const _));
+                let _ = item.cast::<IShellItem>();
+                Ok(path)
+            })();
+            if com_ok {
+                CoUninitialize();
+            }
+            result
+        }
+    })
+    .await
+}
+
 /// 009A AC-3：无状态只读尺寸计划（不启动捕获、不生成文件、不保存服务端票据）。
 #[tauri::command]
 pub async fn plan_video_sizes(
@@ -2141,6 +2223,15 @@ pub(crate) fn start_routes_impl(
     let state = Arc::clone(&app.state::<Arc<CommandsState>>());
     let (ids, handles) = state.start_video_with(routes, &settings, &RealPipeline)?;
     for (id, handle) in ids.iter().zip(handles) {
+        let hub = Arc::clone(&state.hub);
+        let route_id = id.clone();
+        handle.set_level_sink(Arc::new(move |track_idx, rms| {
+            hub.publish_level(EventOut::RouteLevel {
+                id: route_id.clone(),
+                track: format!("a{track_idx}"),
+                rms,
+            });
+        }));
         spawn_monitor(app.clone(), vec![id.clone()], handle);
     }
     Ok(StartRoutesOut { route_ids: ids })
@@ -2162,10 +2253,130 @@ pub async fn start_audio_only(
         let dir = resolve_output_dir(&app, output_dir);
         let state = Arc::clone(&app.state::<Arc<CommandsState>>());
         let (ids, handle) = state.start_audio_with(sources, dir, &settings, &RealPipeline)?;
+        let hub = Arc::clone(&state.hub);
+        let ids_for_levels = ids.clone();
+        handle.set_level_sink(Arc::new(move |track_idx, rms| {
+            if let Some(id) = ids_for_levels.get(track_idx) {
+                hub.publish_level(EventOut::RouteLevel {
+                    id: id.clone(),
+                    track: "a0".to_string(),
+                    rms,
+                });
+            }
+        }));
         spawn_monitor(app.clone(), ids.clone(), handle);
         Ok(StartRoutesOut { route_ids: ids })
     })
     .await
+}
+
+/// 暂停单路（纯录音同会话共享句柄，整组同步暂停）。
+#[tauri::command]
+pub fn pause_route(app: AppHandle, route_id: String) -> Result<(), String> {
+    set_route_paused(&app, &route_id, true)
+}
+
+/// 恢复单路继续录制。
+#[tauri::command]
+pub fn resume_route(app: AppHandle, route_id: String) -> Result<(), String> {
+    set_route_paused(&app, &route_id, false)
+}
+
+/// 定时自动停止：按实际录制时长累计（暂停期间冻结计数，窗口隐藏到托盘仍准时停止）。
+#[tauri::command]
+pub fn schedule_auto_stop(app: AppHandle, route_ids: Vec<String>, secs: u64) -> Result<(), String> {
+    if secs == 0 || route_ids.is_empty() {
+        return Ok(());
+    }
+    let state = Arc::clone(&app.state::<Arc<CommandsState>>());
+    let limit = Duration::from_secs(secs);
+    let mut remaining: BTreeMap<String, Duration> =
+        route_ids.into_iter().map(|id| (id, limit)).collect();
+    std::thread::Builder::new()
+        .name("sr-auto-stop".into())
+        .spawn(move || {
+            let mut last = std::time::Instant::now();
+            while !remaining.is_empty() {
+                std::thread::sleep(Duration::from_millis(500));
+                let now = std::time::Instant::now();
+                let dt = now.saturating_duration_since(last);
+                last = now;
+                let mut due = Vec::new();
+                let mut drop_ids = Vec::new();
+                {
+                    let routes = state.routes.lock().expect("路由表锁");
+                    for (id, left) in remaining.iter_mut() {
+                        match routes.get(id).map(|s| s.state.as_str()) {
+                            Some(STATE_RECORDING) => {
+                                *left = left.saturating_sub(dt);
+                                if left.is_zero() {
+                                    due.push(id.clone());
+                                }
+                            }
+                            Some(STATE_PAUSED) => {}
+                            _ => drop_ids.push(id.clone()),
+                        }
+                    }
+                }
+                for id in drop_ids {
+                    remaining.remove(&id);
+                }
+                for id in due {
+                    remaining.remove(&id);
+                    let _ = stop_route(app.clone(), id);
+                }
+            }
+        })
+        .map_err(|e| invalid("E_INTERNAL", format!("启动自动停止计时失败：{e}")))?;
+    Ok(())
+}
+
+fn set_route_paused(app: &AppHandle, route_id: &str, paused: bool) -> Result<(), String> {
+    let state = app.state::<Arc<CommandsState>>();
+    let want_from = if paused {
+        STATE_RECORDING
+    } else {
+        STATE_PAUSED
+    };
+    let next_state = if paused {
+        STATE_PAUSED
+    } else {
+        STATE_RECORDING
+    };
+    let mut affected = Vec::new();
+    let handle = {
+        let mut routes = state.routes.lock().expect("路由表锁");
+        let slot = routes
+            .get(route_id)
+            .ok_or_else(|| invalid("E_ROUTE_NOT_FOUND", format!("未知路由：{route_id}")))?;
+        if slot.state != want_from {
+            return Ok(());
+        }
+        let handle = slot
+            .handle
+            .clone()
+            .ok_or_else(|| invalid("E_ROUTE_NOT_FOUND", format!("未知路由句柄：{route_id}")))?;
+        for (id, slot) in routes.iter_mut() {
+            if slot
+                .handle
+                .as_ref()
+                .map(|h| Arc::ptr_eq(h, &handle))
+                .unwrap_or(false)
+                && slot.state == want_from
+            {
+                slot.state = next_state.to_string();
+                slot.revision += 1;
+                affected.push(id.clone());
+            }
+        }
+        handle
+    };
+    handle.set_paused(paused);
+    state.publish_snapshot();
+    for id in &affected {
+        state.publish_current_route_state(id);
+    }
+    Ok(())
 }
 
 /// §3.3：`stop_route(route_id)`——返回「已请求停止」；成品就绪经 `route_finalized`（REQ-31）。

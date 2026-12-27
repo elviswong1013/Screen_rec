@@ -186,7 +186,10 @@ window.SRViews = (() => {
       panel.innerHTML = `
         <div class="field">
           <label>输出目录</label>
-          <input type="text" id="set-outdir" value="${esc(s.output_dir)}" />
+          <div class="input-action-row">
+            <input type="text" id="set-outdir" value="${esc(s.output_dir)}" />
+            <button type="button" class="btn-sm btn-ghost" id="btn-browse-set-outdir">浏览…</button>
+          </div>
           <div class="hint">分段临时目录位于同卷 &lt;输出目录&gt;\\.screenrec_tmp，保证收尾原子提交。</div>
         </div>
         <div class="field-row">
@@ -219,7 +222,7 @@ window.SRViews = (() => {
         </div>
         <label class="check-row"><input type="checkbox" id="set-cursor" ${s.cursor ? 'checked' : ''} /><span>默认捕获光标</span></label>
         <label class="check-row"><input type="checkbox" id="set-wgc-border" ${s.wgc_border !== false ? 'checked' : ''} /><span>显示 Windows 捕获黄框（Win11 可关闭）</span></label>
-        <label class="check-row"><input type="checkbox" id="set-global-hotkey" ${s.global_hotkey_enabled !== false ? 'checked' : ''} /><span>启用全局快捷键（Ctrl+Shift+R 一键开始/停止）</span></label>
+        <label class="check-row"><input type="checkbox" id="set-global-hotkey" ${s.global_hotkey_enabled !== false ? 'checked' : ''} /><span>启用全局快捷键（Ctrl+Shift+R 启停录制 · Ctrl+Shift+S 区域截图）</span></label>
 
         <details class="settings-advanced">
           <summary>高级选项（采样率、编码器、分段与文件名）</summary>
@@ -252,6 +255,13 @@ window.SRViews = (() => {
           <button class="btn-primary" id="btn-save-settings">保存设置</button>
           <span id="settings-msg" class="muted" style="font-size:12.5px;"></span>
         </div>`;
+
+      $('#btn-browse-set-outdir')?.addEventListener('click', async () => {
+        try {
+          const picked = await api.pickDirectory($('#set-outdir')?.value || s.output_dir || null);
+          if (picked && $('#set-outdir')) $('#set-outdir').value = picked;
+        } catch (e) { toast('err', `选择目录失败：${e}`); }
+      });
 
       $('#btn-save-settings').addEventListener('click', async () => {
         const form = {

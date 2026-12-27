@@ -103,6 +103,8 @@ const state = {
     videoQuality: 'hd',
     regionQuality: 'hd', regionShowBorder: false,
     audioMode: 'isolated',
+    autoStopMode: '0',
+    autoStopCustomMin: 10,
     srcSystem: true, srcMic: false, srcApps: new Set(),
     outputDir: '',
   },
@@ -413,12 +415,60 @@ const REGION_QUALITY_LABEL = {
   max: '旗舰',
 };
 
+const AUTO_STOP_OPTIONS = [
+  ['0', '不自动停止'],
+  ['30', '30 秒'],
+  ['60', '1 分钟'],
+  ['120', '2 分钟'],
+  ['300', '5 分钟'],
+  ['600', '10 分钟'],
+  ['900', '15 分钟'],
+  ['1800', '30 分钟'],
+  ['3600', '1 小时'],
+  ['custom', '自定义（分钟）'],
+];
+
+function effectiveAutoStopSecs() {
+  if (state.cfg.autoStopMode === 'custom') {
+    return Math.max(1, Math.min(1440, Math.round(Number(state.cfg.autoStopCustomMin) || 1))) * 60;
+  }
+  return Number(state.cfg.autoStopMode) || 0;
+}
+
+function autoStopFieldHtml() {
+  const mode = state.cfg.autoStopMode || '0';
+  const opts = AUTO_STOP_OPTIONS
+    .map(([v, lbl]) => `<option value="${v}" ${mode === v ? 'selected' : ''}>${lbl}</option>`)
+    .join('');
+  return `
+    <div class="field">
+      <label for="cfg-autostop">定时自动停止</label>
+      <div class="input-action-row">
+        <select id="cfg-autostop">${opts}</select>
+        ${mode === 'custom' ? `<input type="number" id="cfg-autostop-custom" min="1" max="1440" value="${esc(state.cfg.autoStopCustomMin)}" style="width:92px;flex:none;" title="自定义时长（分钟）" />` : ''}
+      </div>
+    </div>`;
+}
+
+function bindAutoStopField(panel) {
+  $('#cfg-autostop', panel)?.addEventListener('change', (e) => {
+    state.cfg.autoStopMode = e.target.value;
+    renderConfig();
+    renderStartBar();
+  });
+  $('#cfg-autostop-custom', panel)?.addEventListener('input', (e) => {
+    state.cfg.autoStopCustomMin = Math.max(1, Math.min(1440, Number(e.target.value) || 1));
+    renderStartBar();
+  });
+}
+
 function renderConfig() {
   const panel = $('#config-panel');
   if (state.recordMode === 'audio') {
     const audioDir = state.audioOnly.outputDir || state.settings?.output_dir || '';
     panel.innerHTML = `
       <div class="panel-title">输出</div>
+      ${autoStopFieldHtml()}
       <div class="field">
         <label>输出目录</label>
         ${state.editingAudioOutDir ? `
@@ -429,6 +479,7 @@ function renderConfig() {
         </div>` : `
         <div class="outdir-compact">
           <span class="outdir-text" title="${esc(audioDir)}">${esc(audioDir || '未设置')}</span>
+          <button type="button" class="btn-sm btn-ghost" id="btn-browse-audio-outdir">浏览…</button>
           <button type="button" class="btn-sm btn-ghost" id="btn-open-audio-outdir">打开目录</button>
           <button type="button" class="btn-sm btn-ghost" id="btn-edit-audio-outdir">修改</button>
         </div>`}
@@ -436,12 +487,19 @@ function renderConfig() {
       </div>
       <div class="notice info">纯录音支持系统音频、麦克风与正在发声的应用，可多选；各来源互不混音。</div>`;
     $('#cfg-outdir')?.addEventListener('input', (e) => { state.audioOnly.outputDir = e.target.value; renderStartBar(); });
+    $('#btn-browse-audio-outdir')?.addEventListener('click', async () => {
+      try {
+        const picked = await api.pickDirectory(state.audioOnly.outputDir || state.settings?.output_dir || null);
+        if (picked) { state.audioOnly.outputDir = picked; renderConfig(); renderStartBar(); }
+      } catch (e) { toast('err', `选择目录失败：${e}`); }
+    });
     $('#btn-edit-audio-outdir')?.addEventListener('click', () => { state.editingAudioOutDir = true; renderConfig(); $('#cfg-outdir')?.focus(); });
     $('#btn-done-audio-outdir')?.addEventListener('click', () => { state.editingAudioOutDir = false; renderConfig(); });
     $('#btn-open-audio-outdir')?.addEventListener('click', () => {
       const dir = state.audioOnly.outputDir.trim() || state.settings?.output_dir || '';
       if (dir) api.openDirectory(dir).catch((e) => toast('err', `打开目录失败：${e}`));
     });
+    bindAutoStopField(panel);
     return;
   }
 
@@ -560,6 +618,7 @@ function renderConfig() {
       </div>
     </div>
     <div class="field"><label>音源</label>${audioHtml}</div>
+    ${autoStopFieldHtml()}
     <div class="field">
       <label>输出目录</label>
       ${state.editingOutDir ? `
@@ -570,6 +629,7 @@ function renderConfig() {
       </div>` : `
       <div class="outdir-compact">
         <span class="outdir-text" title="${esc(cfg.outputDir || state.settings?.output_dir || '')}">${esc(cfg.outputDir || state.settings?.output_dir || '未设置')}</span>
+        <button type="button" class="btn-sm btn-ghost" id="btn-browse-outdir">浏览…</button>
         <button type="button" class="btn-sm btn-ghost" id="btn-open-outdir">打开目录</button>
         <button type="button" class="btn-sm btn-ghost" id="btn-edit-outdir">修改</button>
       </div>`}
@@ -595,12 +655,19 @@ function renderConfig() {
   });
   $('#btn-clear-region')?.addEventListener('click', () => clearRegionSelection());
   $('#cfg-outdir')?.addEventListener('input', (e) => { cfg.outputDir = e.target.value; renderStartBar(); });
+  $('#btn-browse-outdir')?.addEventListener('click', async () => {
+    try {
+      const picked = await api.pickDirectory(cfg.outputDir || state.settings?.output_dir || null);
+      if (picked) { cfg.outputDir = picked; renderConfig(); renderStartBar(); }
+    } catch (e) { toast('err', `选择目录失败：${e}`); }
+  });
   $('#btn-edit-outdir')?.addEventListener('click', () => { state.editingOutDir = true; renderConfig(); $('#cfg-outdir')?.focus(); });
   $('#btn-done-outdir')?.addEventListener('click', () => { state.editingOutDir = false; renderConfig(); });
   $('#btn-open-outdir')?.addEventListener('click', () => {
     const dir = cfg.outputDir.trim() || state.settings?.output_dir || '';
     if (dir) api.openDirectory(dir).catch((e) => toast('err', `打开目录失败：${e}`));
   });
+  bindAutoStopField(panel);
   $$('input[name="audio-mode"]', panel).forEach((r) => r.addEventListener('change', () => {
     cfg.audioMode = r.value;
     renderConfig();
@@ -1097,27 +1164,37 @@ async function doStart(plan) {
         });
       }
       const { route_ids } = await api.startRoutes(plan.dto);
+      const autoStopSecs = effectiveAutoStopSecs();
       route_ids.forEach((id, i) => registerRoute(id, {
         kind: 'video',
         label: plan.dto[i]._ui_label,
         icon: plan.dto[i].target.kind === 'window' ? ICONS.window : ICONS.monitor,
         trackLabels: plan.dto[i]._ui_track_labels,
+        autoStopMs: autoStopSecs > 0 ? autoStopSecs * 1000 : 0,
       }));
+      if (autoStopSecs > 0) {
+        api.scheduleAutoStop?.(route_ids, autoStopSecs).catch((e) => toast('warn', `定时自动停止设置失败：${e}`));
+      }
       state.selected.clear();
       state.regionTarget = null;
       state.regionRequestId = null;
-      toast('ok', `已开始 ${route_ids.length} 路录制`);
+      toast('ok', autoStopSecs > 0 ? `已开始 ${route_ids.length} 路录制（${fmtTime(autoStopSecs * 1000)} 后自动停止）` : `已开始 ${route_ids.length} 路录制`);
     } else {
       const labels = plan.dto[0]._ui_track_labels;
       // 后端契约：一次调用 N 源 → N 个共享 handle 的 route id（任一停止即整组停止）
       const { route_ids } = await api.startAudioOnly(plan.dto);
+      const autoStopSecs = effectiveAutoStopSecs();
       route_ids.forEach((id, i) => registerRoute(id, {
         kind: 'audio',
         label: labels[i] ? `录音 · ${labels[i]}` : `录音 ${i + 1}`,
         icon: ICONS.mic,
         trackLabels: [labels[i] || `来源 ${i + 1}`],
+        autoStopMs: autoStopSecs > 0 ? autoStopSecs * 1000 : 0,
       }));
-      toast('ok', `已开始录音（${route_ids.length} 个来源）`);
+      if (autoStopSecs > 0) {
+        api.scheduleAutoStop?.(route_ids, autoStopSecs).catch((e) => toast('warn', `定时自动停止设置失败：${e}`));
+      }
+      toast('ok', autoStopSecs > 0 ? `已开始录音（${route_ids.length} 个来源，${fmtTime(autoStopSecs * 1000)} 后自动停止）` : `已开始录音（${route_ids.length} 个来源）`);
     }
     renderLeftPanel();
   } catch (e) {
@@ -1333,12 +1410,24 @@ function mergePending(id, patch) {
 const STATE_LABEL = {
   starting: ['准备中', 'warn'],
   recording: ['录制中', 'rec'],
+  paused: ['已暂停', 'warn'],
   stopping: ['停止中', 'warn'],
   finalizing: ['收尾中', 'warn'],
   done: ['已完成', 'ok'],
   failed: ['失败', 'err'],
   error: ['错误', 'err'],
 };
+
+function routeElapsedMs(r) {
+  const pausedTotal = (r.pausedMs || 0) + (r.pausedAt ? Date.now() - r.pausedAt : 0);
+  const end = r.finishedAt || Date.now();
+  return Math.max(0, end - r.startedAt - pausedTotal);
+}
+
+function formatRouteTimer(r) {
+  const elapsed = routeElapsedMs(r);
+  return r.autoStopMs > 0 ? `${fmtTime(elapsed)} / ${fmtTime(r.autoStopMs)}` : fmtTime(elapsed);
+}
 
 function renderRoutes() {
   const mount = $('#routes-mount');
@@ -1348,7 +1437,7 @@ function renderRoutes() {
   $('#nav-rec-count').textContent = active;
 
   if (!routes.length) { mount.innerHTML = ''; return; }
-  const anyActive = routes.some((r) => ['recording', 'starting'].includes(r.state));
+  const anyActive = routes.some((r) => ['recording', 'paused', 'starting'].includes(r.state));
   const dismissible = routes.filter((r) => ['done', 'failed', 'error'].includes(r.state));
   mount.innerHTML = `
     <div class="routes-head">
@@ -1367,6 +1456,14 @@ function renderRoutes() {
   $('#btn-stop-all').addEventListener('click', async () => {
     try { await api.stopAll(); } catch (e) { toast('err', `全部停止失败：${e}`); }
   });
+  $$('[data-pause]', mount).forEach((b) => b.addEventListener('click', async () => {
+    b.disabled = true;
+    try { await api.pauseRoute(b.dataset.pause); } catch (e) { toast('err', `暂停失败：${e}`); b.disabled = false; }
+  }));
+  $$('[data-resume]', mount).forEach((b) => b.addEventListener('click', async () => {
+    b.disabled = true;
+    try { await api.resumeRoute(b.dataset.resume); } catch (e) { toast('err', `继续失败：${e}`); b.disabled = false; }
+  }));
   $$('[data-stop]', mount).forEach((b) => b.addEventListener('click', async () => {
     b.disabled = true;
     try { await api.stopRoute(b.dataset.stop); } catch (e) { toast('err', `停止失败：${e}`); b.disabled = false; }
@@ -1382,13 +1479,13 @@ function renderRoutes() {
 
 function routeCard(r) {
   const [stateLabel, tone] = STATE_LABEL[r.state] || [r.state, ''];
-  const running = ['starting', 'recording'].includes(r.state);
+  const running = ['starting', 'recording', 'paused'].includes(r.state);
   const cls = ['error', 'failed'].includes(r.state) ? 'error' : r.state === 'done' ? 'done' : r.state === 'recording' ? 'recording' : '';
   const timer = r.state === 'done' && r.finishedAt
-    ? `<span class="route-timer small">时长 ${fmtTime(r.finishedAt - r.startedAt)}</span>`
+    ? `<span class="route-timer small">时长 ${fmtTime(routeElapsedMs(r))}</span>`
     : r.state === 'failed'
     ? `<span class="route-timer small muted">已停止</span>`
-    : `<span class="route-timer" data-timer="${r.id}">${fmtTime(Date.now() - r.startedAt)}</span>`;
+    : `<span class="route-timer" data-timer="${r.id}">${formatRouteTimer(r)}</span>`;
 
   const regionMetaHtml = r.regionRecording ? (() => {
     const rr = r.regionRecording;
@@ -1453,6 +1550,8 @@ function routeCard(r) {
       ${captureWarningHtml}
       <div class="route-foot">
         <span class="spacer"></span>
+        ${r.state === 'recording' ? `<button class="btn-sm btn-ghost" data-pause="${r.id}">暂停</button>` : ''}
+        ${r.state === 'paused' ? `<button class="btn-sm btn-primary" data-resume="${r.id}">继续</button>` : ''}
         ${running ? `<button class="btn-sm btn-rec" data-stop="${r.id}">停止</button>` : ''}
         ${firstPath ? `<button class="btn-sm btn-ghost" data-reveal="${esc(firstPath)}">打开位置</button>` : ''}
         ${['done', 'failed'].includes(r.state) ? `<button class="btn-sm btn-ghost" data-dismiss="${r.id}">移除</button>` : ''}
@@ -1460,12 +1559,16 @@ function routeCard(r) {
     </div>`;
 }
 
-// 计时器：500ms 步进刷新录制中卡片；真实模式下补「电平无数据源」标注（M9-B §8-1）
+// 计时器：500ms 步进刷新录制中卡片（暂停态冻结时长；mock 模式兜底触发定时自动停止）
 setInterval(() => {
   for (const r of state.routes.values()) {
     if (!['starting', 'recording'].includes(r.state)) continue;
     const el = $(`[data-timer="${r.id}"]`);
-    if (el) el.textContent = fmtTime(Date.now() - r.startedAt);
+    if (el) el.textContent = formatRouteTimer(r);
+    if (isMock && r.autoStopMs > 0 && !r.autoStopTriggered && routeElapsedMs(r) >= r.autoStopMs) {
+      r.autoStopTriggered = true;
+      api.stopRoute(r.id).catch(() => {});
+    }
     if (!isMock && !r.levelSeen && !r.levelNote && Date.now() - r.startedAt > 3000) {
       r.levelNote = true;
       renderRoutes();
@@ -1513,7 +1616,14 @@ subscribeEvents((evt) => {
         });
         return;
       }
+      const prevState = r.state;
       applyRouteState(r, evt.state, evt.final_path, evt.stop_notice, routeEventMeta(evt));
+      if (prevState !== 'paused' && r.state === 'paused') {
+        r.pausedAt = Date.now();
+      } else if (prevState === 'paused' && r.state !== 'paused' && r.pausedAt) {
+        r.pausedMs = (r.pausedMs || 0) + (Date.now() - r.pausedAt);
+        r.pausedAt = null;
+      }
       renderRoutes();
       break;
     }
@@ -1827,15 +1937,18 @@ async function init() {
   refreshTargets();
   // REQ-21 就绪顺序：主窗先建监听（就绪确认）再允许打开 record overlay。
   ensureRegionTargetListener().catch((e) => console.warn('[app] region_target_added 监听失败：', e));
-  // 全局快捷键（Ctrl+Shift+R）：有在录路由时全部停止，否则触发开始录制。
+  // 全局快捷键（Ctrl+Shift+R 启停录制 · Ctrl+Shift+S 区域截图）
   api.listenGlobalToggle?.(() => {
-    const hasRecording = [...state.routes.values()].some((r) => r.state === 'recording');
+    const hasRecording = [...state.routes.values()].some((r) => ['recording', 'paused'].includes(r.state));
     if (hasRecording) {
       api.stopAll().catch((e) => toast('err', `全部停止失败：${e}`));
     } else if (!state.starting) {
       const btn = $('#btn-start');
       if (btn && !btn.disabled) btn.click();
     }
+  }).catch(() => {});
+  api.listenGlobalRegionShot?.(() => {
+    api.openRegionOverlay().catch((e) => toast('err', `无法打开区域截图覆盖层：${e}`));
   }).catch(() => {});
 
   // 合并视图拖入 .mkv / .mp4 文件（Tauri tauri://drag-drop）

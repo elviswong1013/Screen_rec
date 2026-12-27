@@ -3,9 +3,9 @@
 Status: Implemented
 Version: 1
 Created: 2026-12-16
-Updated: 2026-12-26
+Updated: 2026-12-27
 PRD: `docs/prd/010-ux-quality-and-interactive-guide.md`
-Plan: `docs/plans/quality-all-targets-and-wgc-scratch-plan.md`, `docs/plans/gui-simplification-and-ux-upgrade-plan.md`, `docs/plans/ux-polish-hotkey-and-views-split-plan.md`
+Plan: `docs/plans/quality-all-targets-and-wgc-scratch-plan.md`, `docs/plans/gui-simplification-and-ux-upgrade-plan.md`, `docs/plans/ux-polish-hotkey-and-views-split-plan.md`, `docs/plans/levels-picker-pause-ci-plan.md`
 Tutorial: `docs/guide/index.html`
 
 ## 1. 需求与实现映射
@@ -18,7 +18,8 @@ Tutorial: `docs/guide/index.html`
 | REQ-5 GUI 精修与快捷操作 | `ui/styles.css`（`.win-mode-toggle`/`.btn-xs` 暗色胶囊与 900px 断点）；`src-tauri/src/commands.rs`（`open_directory`）；`ui/app.js`（紧凑右栏、顶部 `重选区域（W×H）`、`打开目录`、`一键移除（N）`、`· 支持网页内容区` 标注） | `一键移除（N）` 仅移除 `done`/`failed`/`error` 卡片，绝不触碰在录路或删除文件。 |
 | REQ-6 便携打包与文档同步机制 | `tools/build-portable.ps1`（组装 `dist/Screen_rec-portable/`）；`docs/guide/index.html`（离线动态架构图/流程图/教学）；`specs/README.md` 与 `.agents/rules/doc-sync.md`（自动文档同步门） | `dist/` 保持 `.gitignore` 忽略；每次代码/UI 更新须同步更新受影响的 PRD/SDD、`README.md` 与 `docs/guide/index.html`。 |
 | REQ-7 GUI 精简降噪与高频直达 | `src-tauri/src/{commands,lib}.rs`（`reveal_file` 调用 `explorer.exe /select,<path>`）；`ui/{index.html,styles.css,api.js,app.js,views.js}`（精简副标题、`.seg-toggle` 音轨模式、正常态单枚编码器徽章、`.outdir-compact` 折叠输出目录、已完成卡片/截图历史/合并完成态「打开位置」、截图页「刷新」、目标栏「清空已选（N）」、合并视图 `tauri://drag-drop` 拖入 `.mkv`/`.mp4`） | 仅 `done` 卡片显示「打开位置」；拖拽仅在合并视图生效并自动去重；「清空已选」不触碰区域选区；不触碰 007 区域录制文案与 DTO 契约。 |
-| REQ-8 浏览器专属胶囊、全局热键开关与副视图解耦 | `src-tauri/src/{settings,lib}.rs`（`global_hotkey_enabled: bool` 默认 `true`，经 `PostThreadMessageW` 运行期实时 `RegisterHotKey`/`UnregisterHotKey`）；`ui/app.js`（`isViewportBrowser(t)` 过滤胶囊）；`ui/views.js`（抽离截图/合并/设置/关于 4 视图，设置页 `<details class="settings-advanced">` 折叠低频项） | `Cargo.lock` 0 diff；关闭全局快捷键立即向系统释放热键不吞键；`ui/views.js` 零构建依赖且保持 Node VM 单测零修改通过。 |
+| REQ-8 浏览器专属胶囊、全局热键开关与副视图解耦 | `src-tauri/src/{settings,lib}.rs`（`global_hotkey_enabled: bool` 默认 `true`，经 `PostThreadMessageW` 运行期实时 `RegisterHotKey`/`UnregisterHotKey` 管控 `Ctrl+Shift+R` 与 `Ctrl+Shift+S`）；`ui/app.js`（`isViewportBrowser(t)` 过滤胶囊）；`ui/views.js`（抽离截图/合并/设置/关于 4 视图，设置页 `<details class="settings-advanced">` 折叠低频项） | `Cargo.lock` 0 diff；关闭全局快捷键立即向系统释放热键不吞键；`ui/views.js` 零构建依赖且保持 Node VM 单测零修改通过。 |
+| REQ-9 实时电平、原生目录选择、暂停/继续、定时自动停止与 CI | `crates/sr-pipeline/src/route.rs`（`pcm_rms`、`LevelSink`、`RouteHandle`/`AudioOnlyHandle` `set_level_sink`/`set_paused`）；`src-tauri/src/commands.rs`（绑定 `publish_level`、`pick_directory` Win32 `IFileOpenDialog`、`pause_route`/`resume_route`、`schedule_auto_stop` 后端暂停感知计时器）；`ui/{api,app,views}.js`（「浏览…」、暂停/继续、定时自动停止 `#cfg-autostop` 与卡片倒计时、`Ctrl+Shift+S` 监听）；`.github/workflows/ci.yml` | 不改动 `RouteConfig`/`AudioOnlyConfig` 既有字段；暂停态停止自动解除暂停；定时停止由 Rust 后端执行不受 WebView 后台节流影响；`Cargo.lock` 0 diff。 |
 
 ## 2. 验证结果
 - `cargo test -p sr-capture`（12/12）、`cargo test -p sr-pipeline`（77/77）、`cargo test -p screen-rec --lib`（142/142）：全部 PASS，0 warnings。
