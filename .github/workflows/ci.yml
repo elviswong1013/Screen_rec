@@ -49,6 +49,8 @@ jobs:
     needs: check-and-test
     if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
+    permissions:
+      contents: write
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -83,3 +85,10 @@ jobs:
         with:
           name: Screen_rec-portable-windows-x64
           path: dist/Screen_rec-portable-windows-x64.zip
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: dist/Screen_rec-portable-windows-x64.zip

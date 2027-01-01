@@ -169,6 +169,9 @@ pub struct Settings {
         deserialize_with = "deserialize_lenient_true"
     )]
     pub global_hotkey_enabled: bool,
+    /// 画面静止自动停止默认阈值（秒；0 = 不启用）。
+    #[serde(default)]
+    pub idle_stop_secs: u64,
 }
 
 fn default_output_dir() -> String {
@@ -424,6 +427,7 @@ impl Default for Settings {
             resolution_cap: default_resolution_cap(),
             wgc_border: true,
             global_hotkey_enabled: true,
+            idle_stop_secs: 0,
         }
     }
 }
@@ -570,6 +574,7 @@ mod tests {
             resolution_cap: "1920".to_string(),
             wgc_border: false,
             global_hotkey_enabled: false,
+            idle_stop_secs: 300,
         };
         let json = serde_json::to_string(&s).expect("serialize");
         let back: Settings = serde_json::from_str(&json).expect("deserialize");
@@ -1147,6 +1152,20 @@ mod tests {
         save(&dir, &s).expect("save");
         let loaded = load_or_default(&dir);
         assert!(!loaded.global_hotkey_enabled, "false 应完整持久化");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn unit_settings_idle_stop_secs_default_and_round_trip() {
+        let missing: Settings = serde_json::from_str("{}").expect("parse empty json");
+        assert_eq!(missing.idle_stop_secs, 0, "缺字段默认不启用静止自动停止");
+
+        let dir = temp_dir("idle-stop-pref");
+        let mut s = Settings::default();
+        s.idle_stop_secs = 300;
+        save(&dir, &s).expect("save");
+        let loaded = load_or_default(&dir);
+        assert_eq!(loaded.idle_stop_secs, 300, "静止自动停止档位应持久化");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

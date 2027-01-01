@@ -3,7 +3,7 @@
 Status: Implemented
 Version: 1
 Created: 2026-12-16
-Updated: 2026-12-27
+Updated: 2027-01-01
 SDD: `specs/010-ux-quality-and-interactive-guide.md`
 Tutorial: `docs/guide/index.html`
 
@@ -27,4 +27,4 @@ Tutorial: `docs/guide/index.html`
 | AC-3 GUI 快捷操作 | 给定主界面与已结束任务卡片，暗色胶囊切换与紧凑布局无错位；点击「打开目录」拉起资源管理器；点击「一键移除（N）」仅清除已结束卡片，不触碰在录任务且不删文件。 |
 | AC-4 便携打包与离线教学 | 运行 `tools/build-portable.ps1` 产出可直接双击运行的便携目录；双击 `docs/guide/index.html` 可零外链离线查看动态架构图、流程图与分场景教学，且后续任何功能更新均同步更新对应 PRD/SDD 与教学页。 |
 | AC-5 GUI 降噪与高频直达 | 给定正常环境与主界面，顶部能力栏仅显示编码器徽章，音轨模式为单行分段开关，录屏与纯录音输出目录均默认单行展示可点「修改」展开或点「浏览…」调用原生文件夹选择框；已完成卡片、截图历史与合并完成态点「打开位置」均拉起资源管理器并选中成品文件；合并视图拖入 `.mkv`/`.mp4` 自动加入列表并勾选；「整窗 / 网页内容区」仅对 Chrome/Edge 窗口出现；设置页关闭全局快捷键后 OS 立即释放 `Ctrl+Shift+R` 与 `Ctrl+Shift+S`。 |
-| AC-6 实时电平、暂停/继续与 CI | 给定录制中卡片，各音轨电平条随真实音频 RMS 实时跳动（暂停时归零）；点击「暂停」冻结画面与音频写入与计时，点击「继续」无缝续录，暂停态点「停止」正常收尾；仓库包含 `.github/workflows/ci.yml` 自动执行 Windows CI 与 Tag Release 打包。 |
+| AC-6 实时电平、暂停/继续与 CI | 给定录制中卡片，各音轨电平条随真实音频 RMS 实时跳动（暂停时归零）；点击「暂停」冻结画面与音频写入与计时，点击「继续」无缝续录，暂停态点「停止」正常收尾；定时/静止自动停止在主窗后台收尾完成后触发非阻塞系统通知，画面静止默认档位持久化记忆；仓库 `.github/workflows/ci.yml` 自动执行 Windows CI 与 Tag GitHub Release 发布。 |

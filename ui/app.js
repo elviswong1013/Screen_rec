@@ -486,11 +486,13 @@ function bindAutoStopField(panel) {
   });
   $('#cfg-idlestop', panel)?.addEventListener('change', (e) => {
     state.cfg.idleStopMode = e.target.value;
+    persistQuickPref({ idle_stop_secs: effectiveIdleStopSecs() });
     renderConfig();
     renderStartBar();
   });
   $('#cfg-idlestop-custom', panel)?.addEventListener('input', (e) => {
     state.cfg.idleStopCustomMin = Math.max(1, Math.min(1440, Number(e.target.value) || 1));
+    persistQuickPref({ idle_stop_secs: effectiveIdleStopSecs() });
     renderStartBar();
   });
 }
@@ -1619,8 +1621,8 @@ function routeCard(r) {
   }
   const errHtml = r.error ? `<div class="route-err">${esc(r.error.code)}：${esc(r.error.message)}</div>` : '';
   const noticeHtml = r.stopNotice
-    ? (r.stopNotice.code === 'E_IDLE_STOP'
-      ? `<div class="notice info" style="margin:6px 0;">${esc(r.stopNotice.detail || '画面静止已自动停止并收尾')}</div>`
+    ? (['E_IDLE_STOP', 'E_AUTO_STOP'].includes(r.stopNotice.code)
+      ? `<div class="notice info" style="margin:6px 0;">${esc(r.stopNotice.detail || '已自动停止并收尾')}</div>`
       : `<div class="route-err">${esc(r.stopNotice.code)}${r.stopNotice.endpoint ? `（${esc(r.stopNotice.endpoint)}）` : ''}：${esc(r.stopNotice.detail || '目标端点已失效；已保留已录制内容')}</div>`)
     : '';
   // B19（REQ-9 / ui-spec §3.5）：error 与 borderError 诊断完全一致（code+message 均相同）时
@@ -1932,6 +1934,16 @@ function applySettingsDefaults() {
   if (s.video_quality) state.cfg.videoQuality = s.video_quality;
   if (s.region_quality) state.cfg.regionQuality = s.region_quality;
   if (s.resolution_cap) state.cfg.resolutionCap = s.resolution_cap;
+  if (Number.isFinite(s.idle_stop_secs)) {
+    const secs = Math.max(0, Math.floor(s.idle_stop_secs));
+    const preset = AUTO_STOP_OPTIONS.find(([v]) => v !== 'custom' && Number(v) === secs);
+    if (preset) {
+      state.cfg.idleStopMode = preset[0];
+    } else if (secs > 0) {
+      state.cfg.idleStopMode = 'custom';
+      state.cfg.idleStopCustomMin = Math.max(1, Math.min(1440, Math.round(secs / 60)));
+    }
+  }
   if (!state.cfg.outputDir) state.cfg.outputDir = s.output_dir;
   if (!state.audioOnly.outputDir) state.audioOnly.outputDir = s.output_dir;
 }

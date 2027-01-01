@@ -1846,6 +1846,31 @@ fn spawn_monitor(app: AppHandle, ids: Vec<String>, handle: Arc<ActiveRoute>) {
                     };
                     state.sync_border_before_terminal(&thread_ids);
                     state.mark_finalized(&thread_ids, &outcome);
+                    let auto_notice = {
+                        let routes = state.routes.lock().expect("路由表锁");
+                        thread_ids.iter().find_map(|id| {
+                            let slot = routes.get(id)?;
+                            let notice = slot.stop_notice.as_ref()?;
+                            if matches!(notice.code.as_str(), "E_AUTO_STOP" | "E_IDLE_STOP") {
+                                let name = slot
+                                    .final_path
+                                    .as_deref()
+                                    .and_then(|p| Path::new(p).file_name())
+                                    .and_then(|n| n.to_str())
+                                    .unwrap_or("成品文件");
+                                Some((notice.detail.clone(), name.to_string()))
+                            } else {
+                                None
+                            }
+                        })
+                    };
+                    if let Some((reason, file_name)) = auto_notice {
+                        crate::notify_background_auto_stop(
+                            &app,
+                            "Screen_rec 录制已自动完成",
+                            &format!("{reason}：{file_name}"),
+                        );
+                    }
                     return;
                 }
                 Err(error) => {
@@ -2345,6 +2370,14 @@ pub fn schedule_auto_stop(app: AppHandle, route_ids: Vec<String>, secs: u64) -> 
                                     let rem = left.saturating_sub(dt);
                                     if rem.is_zero() {
                                         slot.auto_stop_left = None;
+                                        if slot.stop_notice.is_none() {
+                                            slot.stop_notice = Some(StopNoticeOut {
+                                                code: "E_AUTO_STOP".to_string(),
+                                                endpoint: None,
+                                                detail: "已到达定时时长，已自动停止并收尾"
+                                                    .to_string(),
+                                            });
+                                        }
                                         due.push(id.clone());
                                     } else {
                                         slot.auto_stop_left = Some(rem);

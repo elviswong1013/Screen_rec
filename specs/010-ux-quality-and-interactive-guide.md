@@ -3,7 +3,7 @@
 Status: Implemented
 Version: 1
 Created: 2026-12-16
-Updated: 2026-12-27
+Updated: 2027-01-01
 PRD: `docs/prd/010-ux-quality-and-interactive-guide.md`
 Plan: `docs/plans/quality-all-targets-and-wgc-scratch-plan.md`, `docs/plans/gui-simplification-and-ux-upgrade-plan.md`, `docs/plans/ux-polish-hotkey-and-views-split-plan.md`, `docs/plans/levels-picker-pause-ci-plan.md`
 Tutorial: `docs/guide/index.html`
@@ -19,7 +19,7 @@ Tutorial: `docs/guide/index.html`
 | REQ-6 便携打包与文档同步机制 | `tools/build-portable.ps1`（组装 `dist/Screen_rec-portable/`）；`docs/guide/index.html`（离线动态架构图/流程图/教学）；`specs/README.md` 与 `.agents/rules/doc-sync.md`（自动文档同步门） | `dist/` 保持 `.gitignore` 忽略；每次代码/UI 更新须同步更新受影响的 PRD/SDD、`README.md` 与 `docs/guide/index.html`。 |
 | REQ-7 GUI 精简降噪与高频直达 | `src-tauri/src/{commands,lib}.rs`（`reveal_file` 调用 `explorer.exe /select,<path>`）；`ui/{index.html,styles.css,api.js,app.js,views.js}`（精简副标题、`.seg-toggle` 音轨模式、正常态单枚编码器徽章、`.outdir-compact` 折叠输出目录、已完成卡片/截图历史/合并完成态「打开位置」、截图页「刷新」、目标栏「清空已选（N）」、合并视图 `tauri://drag-drop` 拖入 `.mkv`/`.mp4`） | 仅 `done` 卡片显示「打开位置」；拖拽仅在合并视图生效并自动去重；「清空已选」不触碰区域选区；不触碰 007 区域录制文案与 DTO 契约。 |
 | REQ-8 浏览器专属胶囊、全局热键开关与副视图解耦 | `src-tauri/src/{settings,lib}.rs`（`global_hotkey_enabled: bool` 默认 `true`，经 `PostThreadMessageW` 运行期实时 `RegisterHotKey`/`UnregisterHotKey` 管控 `Ctrl+Shift+R` 与 `Ctrl+Shift+S`）；`ui/app.js`（`isViewportBrowser(t)` 过滤胶囊）；`ui/views.js`（抽离截图/合并/设置/关于 4 视图，设置页 `<details class="settings-advanced">` 折叠低频项） | `Cargo.lock` 0 diff；关闭全局快捷键立即向系统释放热键不吞键；`ui/views.js` 零构建依赖且保持 Node VM 单测零修改通过。 |
-| REQ-9 实时电平、原生目录选择、暂停/继续、定时/静止自动停止与 CI | `crates/sr-pipeline/src/route.rs`（`pcm_rms`、`frames_static`、`LevelSink`、`RouteHandle`/`AudioOnlyHandle` `set_level_sink`/`set_paused`/`set_idle_stop_secs`）；`src-tauri/src/commands.rs`（绑定 `publish_level`、`pick_directory`、`pause_route`/`resume_route`、支持运行期修改/延长/取消的 `schedule_auto_stop`、`set_idle_stop`）；`ui/{api,app,views}.js`（「浏览…」、暂停/继续、`#cfg-autostop`、`#cfg-idlestop`、录制中卡片内联「改定时/设定时」与 `+1/+5/+10分`/自定义/取消定时、`Ctrl+Shift+S`）；`.github/workflows/ci.yml` | 不改动 `RouteConfig`/`AudioOnlyConfig` 既有字段；暂停态自动冻结定时与静止计时；静止判定稀疏抽样 NV12 Y 平面（1Hz，容忍 ±2 抖动）触发 `E_IDLE_STOP` 优雅收尾；`Cargo.lock` 0 diff。 |
+| REQ-9 实时电平、原生目录选择、暂停/继续、定时/静止自动停止与 CI | `crates/sr-pipeline/src/route.rs`（`pcm_rms`、`frames_static`、`LevelSink`、`RouteHandle`/`AudioOnlyHandle` `set_level_sink`/`set_paused`/`set_idle_stop_secs`）；`src-tauri/src/{settings,commands,lib}.rs`（`idle_stop_secs` 持久化、`publish_level`、`pick_directory`、`pause_route`/`resume_route`、`schedule_auto_stop`、`set_idle_stop`、`notify_background_auto_stop` Win32 非阻塞托盘通知）；`ui/{api,app,views}.js`；`.github/workflows/ci.yml`（含 `softprops/action-gh-release` Tag 发版） | 不改动 `RouteConfig`/`AudioOnlyConfig` 既有字段；后台通知仅在 `E_AUTO_STOP`/`E_IDLE_STOP` 且主窗隐藏/最小化时发送；`Cargo.lock` 0 diff。 |
 
 ## 2. 验证结果
 - `cargo test -p sr-capture`（12/12）、`cargo test -p sr-pipeline`（77/77）、`cargo test -p screen-rec --lib`（142/142）：全部 PASS，0 warnings。

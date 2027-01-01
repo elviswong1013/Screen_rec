@@ -177,6 +177,71 @@ fn show_main_window(app: &AppHandle) {
     }
 }
 
+/// 后台自动停止/静止停止完成后的原生 Windows 非阻塞系统通知（仅主窗隐藏或最小化时发送）。
+pub(crate) fn notify_background_auto_stop(app: &AppHandle, title: &str, body: &str) {
+    let in_background = app
+        .get_webview_window("main")
+        .map(|w| !w.is_visible().unwrap_or(true) || w.is_minimized().unwrap_or(false))
+        .unwrap_or(true);
+    if !in_background {
+        return;
+    }
+    let title = title.to_string();
+    let body = body.to_string();
+    let _ = std::thread::Builder::new()
+        .name("sr-tray-notify".into())
+        .spawn(move || {
+            use windows::core::w;
+            use windows::Win32::UI::Shell::{
+                Shell_NotifyIconW, NIF_INFO, NIF_TIP, NIIF_INFO, NIM_ADD, NIM_DELETE,
+                NOTIFYICONDATAW,
+            };
+            use windows::Win32::UI::WindowsAndMessaging::{
+                CreateWindowExW, DestroyWindow, HWND_MESSAGE, WINDOW_EX_STYLE, WINDOW_STYLE,
+            };
+            fn copy_wide(dst: &mut [u16], src: &str) {
+                let max = dst.len().saturating_sub(1);
+                for (d, s) in dst.iter_mut().take(max).zip(src.encode_utf16()) {
+                    *d = s;
+                }
+            }
+            unsafe {
+                let Ok(hwnd) = CreateWindowExW(
+                    WINDOW_EX_STYLE(0),
+                    w!("STATIC"),
+                    w!(""),
+                    WINDOW_STYLE(0),
+                    0,
+                    0,
+                    0,
+                    0,
+                    Some(HWND_MESSAGE),
+                    None,
+                    None,
+                    None,
+                ) else {
+                    return;
+                };
+                let mut nid = NOTIFYICONDATAW {
+                    cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
+                    hWnd: hwnd,
+                    uID: 0x5352,
+                    uFlags: NIF_INFO | NIF_TIP,
+                    dwInfoFlags: NIIF_INFO,
+                    ..Default::default()
+                };
+                copy_wide(&mut nid.szTip, "Screen_rec");
+                copy_wide(&mut nid.szInfoTitle, &title);
+                copy_wide(&mut nid.szInfo, &body);
+                if Shell_NotifyIconW(NIM_ADD, &nid).as_bool() {
+                    std::thread::sleep(Duration::from_secs(6));
+                    let _ = Shell_NotifyIconW(NIM_DELETE, &nid);
+                }
+                let _ = DestroyWindow(hwnd);
+            }
+        });
+}
+
 // ─────────────────────── M19b1/REQ-1：托盘/主窗状态（纯函数 + 1s 轮询） ───────────────────────
 
 /// 托盘/主窗状态映射结果（纯函数输出；不包含任何 Tauri 句柄）。
