@@ -293,6 +293,31 @@ pub fn pcm_rms(samples: &[f32]) -> f32 {
     ((sum / samples.len() as f64).sqrt() as f32).clamp(0.0, 1.0)
 }
 
+/// 比较两帧 NV12 亮度平面（Y）是否实质静止（稀疏抽样 ~1024 点，允许 ±2 亮度抖动，
+/// 变化点数 < 4 视为静止，忽略微小光标/秒表闪烁同时敏锐捕获播放与滚动变化）。
+pub fn frames_static(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() || a.is_empty() {
+        return false;
+    }
+    let y_len = (a.len() * 2) / 3;
+    if y_len == 0 {
+        return false;
+    }
+    let step = (y_len / 1024).max(1);
+    let mut diffs = 0u32;
+    let mut i = 0usize;
+    while i < y_len {
+        if a[i].abs_diff(b[i]) > 2 {
+            diffs += 1;
+            if diffs >= 4 {
+                return false;
+            }
+        }
+        i += step;
+    }
+    true
+}
+
 #[derive(Default)]
 struct CaptureStoppingState {
     begun: bool,
@@ -305,6 +330,8 @@ struct Shared {
     paused: AtomicBool,
     /// 录制中实时音频电平回调（≤10Hz 节流由上游 ChannelHub 负责）。
     level_sink: Mutex<Option<LevelSink>>,
+    /// 画面静止自动停止阈值（秒；0 = 关闭）。
+    idle_stop_secs: AtomicU64,
     /// M16/REQ-12：端点失效等路级停止原因（首因生效；进入快照/终态事件）。
     stop_notice: Mutex<Option<StopNotice>>,
     /// M18/REQ-24：区域生产者失效闩锁（WGC on_closed/尺寸变化；worker 结束后重读）。
@@ -470,6 +497,11 @@ impl RouteHandle {
     /// 当前是否处于暂停态。
     pub fn is_paused(&self) -> bool {
         self.shared.paused.load(Ordering::Acquire)
+    }
+
+    /// 设置画面静止自动停止阈值（秒；0 = 关闭）。
+    pub fn set_idle_stop_secs(&self, secs: u64) {
+        self.shared.idle_stop_secs.store(secs, Ordering::Release);
     }
 
     /// 007/REQ-7 §3.3：带原因停止——经 [`Shared::set_stop_notice`] 单一仲裁器
@@ -685,6 +717,9 @@ impl SlotSender {
                 let mut write_failed = false;
                 let mut last: Option<Arc<Vec<u8>>> = None;
                 let mut ready_signaled = false;
+                let mut idle_ref: Option<Arc<Vec<u8>>> = None;
+                let mut idle_check_at = Instant::now();
+                let mut idle_elapsed = Duration::ZERO;
                 loop {
                     if stop_flag.load(Ordering::Acquire) {
                         break;
@@ -701,13 +736,47 @@ impl SlotSender {
                         max_late_ms =
                             max_late_ms.max(Instant::now().saturating_duration_since(target).as_secs_f64() * 1e3);
                     }
-                    // 暂停期间跳槽不写管道且不推进视频帧计数（音频侧同步冻结，零漂移）。
+                    // 暂停期间跳槽不写管道且不推进视频帧计数（音频侧与静止计时同步冻结）。
                     if shared.paused.load(Ordering::Acquire) {
+                        idle_check_at = Instant::now();
                         k += 1;
                         continue;
                     }
                     // 该槽发送「当前最近帧」（新鲜或重复；无帧产出跳过——首帧前为启动间隙）。
                     if let Some(frame) = latest.get() {
+                        let idle_limit = shared.idle_stop_secs.load(Ordering::Acquire);
+                        if idle_limit > 0 {
+                            let check_dt = idle_check_at.elapsed();
+                            if check_dt >= Duration::from_secs(1) {
+                                idle_check_at = Instant::now();
+                                match &idle_ref {
+                                    None => {
+                                        idle_ref = Some(frame.clone());
+                                        idle_elapsed = Duration::ZERO;
+                                    }
+                                    Some(prev)
+                                        if !Arc::ptr_eq(prev, &frame)
+                                            && !frames_static(prev, &frame) =>
+                                    {
+                                        idle_ref = Some(frame.clone());
+                                        idle_elapsed = Duration::ZERO;
+                                    }
+                                    Some(_) => {
+                                        idle_elapsed += check_dt;
+                                        if idle_elapsed >= Duration::from_secs(idle_limit) {
+                                            shared.set_stop_notice(StopNotice {
+                                                code: "E_IDLE_STOP".to_string(),
+                                                endpoint: None,
+                                                detail: format!(
+                                                    "画面连续静止 {idle_limit} 秒，已自动停止并收尾"
+                                                ),
+                                            });
+                                            break;
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         let is_fresh = last.as_ref().map_or(true, |p| !Arc::ptr_eq(p, &frame));
                         if diag {
                             slots += 1;
@@ -2628,6 +2697,7 @@ fn launch_prepared_route(
         stop: AtomicBool::new(false),
         paused: AtomicBool::new(false),
         level_sink: Mutex::new(None),
+        idle_stop_secs: AtomicU64::new(0),
         stop_notice: Mutex::new(None),
         region_loss: region_watch.as_ref().map(|w| w.loss.clone()),
         // 007 §3.3：区域显示器标签（首因提升 endpoint 来源）+ 停捕获状态/hook 槽位。
@@ -4228,6 +4298,7 @@ mod tests {
                     stop: AtomicBool::new(false),
                     paused: AtomicBool::new(false),
                     level_sink: Mutex::new(None),
+                    idle_stop_secs: AtomicU64::new(0),
                     stop_notice: Mutex::new(None),
                     region_loss,
                     region_display_name,
@@ -4739,6 +4810,22 @@ mod tests {
             assert!(handle.is_paused());
             handle.request_stop();
             assert!(!handle.is_paused(), "请求停止必须自动解除暂停");
+        }
+
+        #[test]
+        fn unit_frames_static_detection() {
+            assert!(!frames_static(&[], &[]));
+            let a = vec![100u8; 6144];
+            let mut b = a.clone();
+            assert!(frames_static(&a, &b), "完全相同的帧应判定静止");
+            b[0] = 102;
+            b[100] = 98;
+            assert!(frames_static(&a, &b), "±2 亮度抖动应判定静止");
+            for i in (0..4096).step_by(64) {
+                b[i] = 200;
+            }
+            assert!(!frames_static(&a, &b), "明显画面变化应判定运动");
+            assert!(!frames_static(&a, &vec![100u8; 3072]), "尺寸不同不判静止");
         }
     }
 }

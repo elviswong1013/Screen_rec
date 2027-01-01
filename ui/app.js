@@ -105,6 +105,8 @@ const state = {
     audioMode: 'isolated',
     autoStopMode: '0',
     autoStopCustomMin: 10,
+    idleStopMode: '0',
+    idleStopCustomMin: 5,
     srcSystem: true, srcMic: false, srcApps: new Set(),
     outputDir: '',
   },
@@ -450,6 +452,28 @@ function autoStopFieldHtml() {
     </div>`;
 }
 
+function effectiveIdleStopSecs() {
+  if (state.cfg.idleStopMode === 'custom') {
+    return Math.max(1, Math.min(1440, Math.round(Number(state.cfg.idleStopCustomMin) || 1))) * 60;
+  }
+  return Number(state.cfg.idleStopMode) || 0;
+}
+
+function idleStopFieldHtml() {
+  const mode = state.cfg.idleStopMode || '0';
+  const opts = AUTO_STOP_OPTIONS
+    .map(([v, lbl]) => `<option value="${v}" ${mode === v ? 'selected' : ''}>${v === '0' ? '不启用' : lbl}</option>`)
+    .join('');
+  return `
+    <div class="field">
+      <label for="cfg-idlestop" title="画面连续静止超过所选时长后自动停止录制并收尾">画面静止自动停止</label>
+      <div class="input-action-row">
+        <select id="cfg-idlestop">${opts}</select>
+        ${mode === 'custom' ? `<input type="number" id="cfg-idlestop-custom" min="1" max="1440" value="${esc(state.cfg.idleStopCustomMin)}" style="width:92px;flex:none;" title="自定义静止时长（分钟）" />` : ''}
+      </div>
+    </div>`;
+}
+
 function bindAutoStopField(panel) {
   $('#cfg-autostop', panel)?.addEventListener('change', (e) => {
     state.cfg.autoStopMode = e.target.value;
@@ -458,6 +482,15 @@ function bindAutoStopField(panel) {
   });
   $('#cfg-autostop-custom', panel)?.addEventListener('input', (e) => {
     state.cfg.autoStopCustomMin = Math.max(1, Math.min(1440, Number(e.target.value) || 1));
+    renderStartBar();
+  });
+  $('#cfg-idlestop', panel)?.addEventListener('change', (e) => {
+    state.cfg.idleStopMode = e.target.value;
+    renderConfig();
+    renderStartBar();
+  });
+  $('#cfg-idlestop-custom', panel)?.addEventListener('input', (e) => {
+    state.cfg.idleStopCustomMin = Math.max(1, Math.min(1440, Number(e.target.value) || 1));
     renderStartBar();
   });
 }
@@ -618,7 +651,10 @@ function renderConfig() {
       </div>
     </div>
     <div class="field"><label>音源</label>${audioHtml}</div>
-    ${autoStopFieldHtml()}
+    <div class="field-row">
+      ${autoStopFieldHtml()}
+      ${idleStopFieldHtml()}
+    </div>
     <div class="field">
       <label>输出目录</label>
       ${state.editingOutDir ? `
@@ -1165,6 +1201,7 @@ async function doStart(plan) {
       }
       const { route_ids } = await api.startRoutes(plan.dto);
       const autoStopSecs = effectiveAutoStopSecs();
+      const idleStopSecs = effectiveIdleStopSecs();
       route_ids.forEach((id, i) => registerRoute(id, {
         kind: 'video',
         label: plan.dto[i]._ui_label,
@@ -1175,10 +1212,17 @@ async function doStart(plan) {
       if (autoStopSecs > 0) {
         api.scheduleAutoStop?.(route_ids, autoStopSecs).catch((e) => toast('warn', `定时自动停止设置失败：${e}`));
       }
+      if (idleStopSecs > 0) {
+        api.setIdleStop?.(route_ids, idleStopSecs).catch((e) => toast('warn', `画面静止停止设置失败：${e}`));
+      }
       state.selected.clear();
       state.regionTarget = null;
       state.regionRequestId = null;
-      toast('ok', autoStopSecs > 0 ? `已开始 ${route_ids.length} 路录制（${fmtTime(autoStopSecs * 1000)} 后自动停止）` : `已开始 ${route_ids.length} 路录制`);
+      const hints = [
+        autoStopSecs > 0 ? `${fmtTime(autoStopSecs * 1000)} 后自动停止` : '',
+        idleStopSecs > 0 ? `静止 ${fmtTime(idleStopSecs * 1000)} 自动停止` : '',
+      ].filter(Boolean);
+      toast('ok', hints.length ? `已开始 ${route_ids.length} 路录制（${hints.join(' · ')}）` : `已开始 ${route_ids.length} 路录制`);
     } else {
       const labels = plan.dto[0]._ui_track_labels;
       // 后端契约：一次调用 N 源 → N 个共享 handle 的 route id（任一停止即整组停止）
@@ -1456,6 +1500,63 @@ function renderRoutes() {
   $('#btn-stop-all').addEventListener('click', async () => {
     try { await api.stopAll(); } catch (e) { toast('err', `全部停止失败：${e}`); }
   });
+  $$('[data-edit-timer]', mount).forEach((b) => b.addEventListener('click', () => {
+    const r = state.routes.get(b.dataset.editTimer);
+    if (!r) return;
+    r.editingTimer = !r.editingTimer;
+    renderRoutes();
+  }));
+  $$('[data-timer-add]', mount).forEach((b) => b.addEventListener('click', async () => {
+    const [id, deltaSecStr] = b.dataset.timerAdd.split(':');
+    const r = state.routes.get(id);
+    if (!r) return;
+    const elapsed = routeElapsedMs(r);
+    const deltaMs = Number(deltaSecStr) * 1000;
+    const nextMs = (r.autoStopMs > elapsed ? r.autoStopMs : elapsed) + deltaMs;
+    const remSecs = Math.max(1, Math.round((nextMs - elapsed) / 1000));
+    try {
+      await api.scheduleAutoStop?.([id], remSecs);
+      r.autoStopMs = nextMs;
+      r.autoStopTriggered = false;
+      renderRoutes();
+      toast('ok', `已更新定时停止：${fmtTime(nextMs)}`);
+    } catch (e) { toast('err', `修改定时失败：${e}`); }
+  }));
+  $$('[data-timer-apply]', mount).forEach((b) => b.addEventListener('click', async () => {
+    const id = b.dataset.timerApply;
+    const r = state.routes.get(id);
+    const inp = $(`[data-timer-input="${id}"]`, mount);
+    if (!r || !inp) return;
+    const mins = Math.max(1, Math.min(1440, Math.round(Number(inp.value) || 0)));
+    const elapsed = routeElapsedMs(r);
+    const nextMs = mins * 60_000;
+    if (nextMs <= elapsed) {
+      toast('warn', `目标总时长须大于当前已录时长（${fmtTime(elapsed)}）`);
+      return;
+    }
+    const remSecs = Math.max(1, Math.round((nextMs - elapsed) / 1000));
+    try {
+      await api.scheduleAutoStop?.([id], remSecs);
+      r.autoStopMs = nextMs;
+      r.autoStopTriggered = false;
+      r.editingTimer = false;
+      renderRoutes();
+      toast('ok', `已更新定时停止：${fmtTime(nextMs)}`);
+    } catch (e) { toast('err', `修改定时失败：${e}`); }
+  }));
+  $$('[data-timer-clear]', mount).forEach((b) => b.addEventListener('click', async () => {
+    const id = b.dataset.timerClear;
+    const r = state.routes.get(id);
+    if (!r) return;
+    try {
+      await api.scheduleAutoStop?.([id], 0);
+      r.autoStopMs = 0;
+      r.autoStopTriggered = false;
+      r.editingTimer = false;
+      renderRoutes();
+      toast('ok', '已取消定时自动停止');
+    } catch (e) { toast('err', `取消定时失败：${e}`); }
+  }));
   $$('[data-pause]', mount).forEach((b) => b.addEventListener('click', async () => {
     b.disabled = true;
     try { await api.pauseRoute(b.dataset.pause); } catch (e) { toast('err', `暂停失败：${e}`); b.disabled = false; }
@@ -1518,7 +1619,9 @@ function routeCard(r) {
   }
   const errHtml = r.error ? `<div class="route-err">${esc(r.error.code)}：${esc(r.error.message)}</div>` : '';
   const noticeHtml = r.stopNotice
-    ? `<div class="route-err">${esc(r.stopNotice.code)}${r.stopNotice.endpoint ? `（${esc(r.stopNotice.endpoint)}）` : ''}：${esc(r.stopNotice.detail || '目标端点已失效；已保留已录制内容')}</div>`
+    ? (r.stopNotice.code === 'E_IDLE_STOP'
+      ? `<div class="notice info" style="margin:6px 0;">${esc(r.stopNotice.detail || '画面静止已自动停止并收尾')}</div>`
+      : `<div class="route-err">${esc(r.stopNotice.code)}${r.stopNotice.endpoint ? `（${esc(r.stopNotice.endpoint)}）` : ''}：${esc(r.stopNotice.detail || '目标端点已失效；已保留已录制内容')}</div>`)
     : '';
   // B19（REQ-9 / ui-spec §3.5）：error 与 borderError 诊断完全一致（code+message 均相同）时
   // 只渲染一个 route-err（保留先渲染的 r.error 块）；不同诊断各自保留。盲尾缀移除：冻结元数据行
@@ -1534,6 +1637,18 @@ function routeCard(r) {
     : '';
 
   const firstPath = r.state === 'done' ? (r.paths || [r.path]).filter(Boolean)[0] : '';
+  const canEditTimer = ['recording', 'paused'].includes(r.state);
+  const suggestMin = Math.max(1, Math.ceil((r.autoStopMs || (routeElapsedMs(r) + 300_000)) / 60_000));
+  const timerEditHtml = (canEditTimer && r.editingTimer) ? `
+      <div class="timer-edit">
+        <button type="button" class="btn-xs" data-timer-add="${r.id}:60">+1分</button>
+        <button type="button" class="btn-xs" data-timer-add="${r.id}:300">+5分</button>
+        <button type="button" class="btn-xs" data-timer-add="${r.id}:600">+10分</button>
+        <input type="number" min="1" max="1440" value="${suggestMin}" data-timer-input="${r.id}" title="目标总时长（分钟）" />
+        <span class="muted" style="font-size:11.5px;">分</span>
+        <button type="button" class="btn-xs active" data-timer-apply="${r.id}">应用</button>
+        ${r.autoStopMs > 0 ? `<button type="button" class="btn-xs" data-timer-clear="${r.id}">取消定时</button>` : ''}
+      </div>` : '';
   return `
     <div class="route-card ${cls}">
       <div class="route-head">
@@ -1544,11 +1659,13 @@ function routeCard(r) {
       ${timer}
       ${regionMetaHtml}
       ${bodyHtml}
+      ${timerEditHtml}
       ${errHtml}
       ${noticeHtml}
       ${borderErrorHtml}
       ${captureWarningHtml}
       <div class="route-foot">
+        ${canEditTimer ? `<button class="btn-sm btn-ghost" data-edit-timer="${r.id}">${r.autoStopMs > 0 ? '改定时' : '设定时'}</button>` : ''}
         <span class="spacer"></span>
         ${r.state === 'recording' ? `<button class="btn-sm btn-ghost" data-pause="${r.id}">暂停</button>` : ''}
         ${r.state === 'paused' ? `<button class="btn-sm btn-primary" data-resume="${r.id}">继续</button>` : ''}

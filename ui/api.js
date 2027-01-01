@@ -125,6 +125,7 @@ function makeReal() {
     pauseRoute: (routeId) => invoke('pause_route', { routeId }),
     resumeRoute: (routeId) => invoke('resume_route', { routeId }),
     scheduleAutoStop: (routeIds, secs) => invoke('schedule_auto_stop', { routeIds, secs }),
+    setIdleStop: (routeIds, secs) => invoke('set_idle_stop', { routeIds, secs }),
     stopRoute: (routeId) => invoke('stop_route', { routeId }),
     stopAll: () => invoke('stop_all'),
     // 后端为单批次扁平参数 {sources, outputDir?}，一次会话 N 源 → N 个共享 handle 的 route id；
@@ -730,6 +731,7 @@ function makeMock() {
       if (entry) { entry.revision++; emit({ event: 'route_state', id: routeId, state: 'recording', ...routeEventMeta(entry) }); }
     },
     async scheduleAutoStop() {},
+    async setIdleStop() {},
   };
 
   function markRecoveryHandled(id) {

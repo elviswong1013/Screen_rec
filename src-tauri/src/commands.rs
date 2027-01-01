@@ -627,6 +627,8 @@ pub struct CommandsState {
     cleanup_unknown: Mutex<Option<String>>,
     /// 007：在途启动互斥与取消标记（`stop_all` 置位；退出启动流程由 RAII 归还）。
     in_flight: Mutex<Option<Arc<AtomicBool>>>,
+    /// 定时自动停止共享守望线程是否运行中（单线程服务所有路由，支持运行期修改/取消）。
+    auto_stop_watcher: AtomicBool,
     /// 测试专用：卡在“已读槽、未发送”的确定性交错点；生产不编译该字段。
     #[cfg(test)]
     state_publish_hook: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
@@ -646,6 +648,8 @@ struct RouteSlot {
     region_recording: Option<RegionRecordingOut>,
     /// 007：跨路捕获诊断警告（sticky）。
     capture_warning: Option<DiagOut>,
+    /// 定时自动停止剩余有效录制时长（`None` = 不启用；暂停态冻结；支持运行期修改/取消）。
+    auto_stop_left: Option<Duration>,
 }
 
 struct SlotEntry {
@@ -765,6 +769,12 @@ impl ActiveRoute {
             Self::AudioOnly(h) => h.set_paused(paused),
             #[cfg(test)]
             Self::Fake(_) => {}
+        }
+    }
+
+    fn set_idle_stop_secs(&self, secs: u64) {
+        if let Self::Video(h) = self {
+            h.set_idle_stop_secs(secs);
         }
     }
 
@@ -936,6 +946,7 @@ impl CommandsState {
             border_service: OnceLock::new(),
             cleanup_unknown: Mutex::new(None),
             in_flight: Mutex::new(None),
+            auto_stop_watcher: AtomicBool::new(false),
             #[cfg(test)]
             state_publish_hook: Mutex::new(None),
         }
@@ -1104,6 +1115,7 @@ impl CommandsState {
                     border_token: entry.border_token,
                     region_recording: entry.region_recording.clone(),
                     capture_warning: None,
+                    auto_stop_left: None,
                 },
             );
         }
@@ -2282,52 +2294,104 @@ pub fn resume_route(app: AppHandle, route_id: String) -> Result<(), String> {
     set_route_paused(&app, &route_id, false)
 }
 
-/// 定时自动停止：按实际录制时长累计（暂停期间冻结计数，窗口隐藏到托盘仍准时停止）。
+/// 定时自动停止：设置/修改/取消路由剩余有效录制时长（secs = 0 取消定时；暂停期间冻结计数，窗口隐藏到托盘仍准时停止）。
 #[tauri::command]
 pub fn schedule_auto_stop(app: AppHandle, route_ids: Vec<String>, secs: u64) -> Result<(), String> {
-    if secs == 0 || route_ids.is_empty() {
+    if route_ids.is_empty() {
         return Ok(());
     }
     let state = Arc::clone(&app.state::<Arc<CommandsState>>());
-    let limit = Duration::from_secs(secs);
-    let mut remaining: BTreeMap<String, Duration> =
-        route_ids.into_iter().map(|id| (id, limit)).collect();
-    std::thread::Builder::new()
-        .name("sr-auto-stop".into())
-        .spawn(move || {
-            let mut last = std::time::Instant::now();
-            while !remaining.is_empty() {
-                std::thread::sleep(Duration::from_millis(500));
-                let now = std::time::Instant::now();
-                let dt = now.saturating_duration_since(last);
-                last = now;
-                let mut due = Vec::new();
-                let mut drop_ids = Vec::new();
-                {
-                    let routes = state.routes.lock().expect("路由表锁");
-                    for (id, left) in remaining.iter_mut() {
-                        match routes.get(id).map(|s| s.state.as_str()) {
-                            Some(STATE_RECORDING) => {
-                                *left = left.saturating_sub(dt);
-                                if left.is_zero() {
-                                    due.push(id.clone());
-                                }
-                            }
-                            Some(STATE_PAUSED) => {}
-                            _ => drop_ids.push(id.clone()),
-                        }
+    let next_left = (secs > 0).then(|| Duration::from_secs(secs));
+    let mut any_armed = false;
+    {
+        let mut routes = state.routes.lock().expect("路由表锁");
+        for id in &route_ids {
+            if let Some(slot) = routes.get_mut(id) {
+                if slot.state == STATE_RECORDING || slot.state == STATE_PAUSED {
+                    slot.auto_stop_left = next_left;
+                    if next_left.is_some() {
+                        any_armed = true;
                     }
                 }
-                for id in drop_ids {
-                    remaining.remove(&id);
-                }
-                for id in due {
-                    remaining.remove(&id);
-                    let _ = stop_route(app.clone(), id);
-                }
             }
-        })
-        .map_err(|e| invalid("E_INTERNAL", format!("启动自动停止计时失败：{e}")))?;
+        }
+    }
+    if any_armed
+        && state
+            .auto_stop_watcher
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+    {
+        let watcher_state = Arc::clone(&state);
+        if let Err(e) = std::thread::Builder::new()
+            .name("sr-auto-stop".into())
+            .spawn(move || {
+                let mut last = std::time::Instant::now();
+                loop {
+                    std::thread::sleep(Duration::from_millis(500));
+                    let now = std::time::Instant::now();
+                    let dt = now.saturating_duration_since(last);
+                    last = now;
+                    let mut due = Vec::new();
+                    let mut active_timers = 0usize;
+                    {
+                        let mut routes = watcher_state.routes.lock().expect("路由表锁");
+                        for (id, slot) in routes.iter_mut() {
+                            let Some(left) = slot.auto_stop_left else {
+                                continue;
+                            };
+                            match slot.state.as_str() {
+                                STATE_RECORDING => {
+                                    let rem = left.saturating_sub(dt);
+                                    if rem.is_zero() {
+                                        slot.auto_stop_left = None;
+                                        due.push(id.clone());
+                                    } else {
+                                        slot.auto_stop_left = Some(rem);
+                                        active_timers += 1;
+                                    }
+                                }
+                                STATE_PAUSED => {
+                                    active_timers += 1;
+                                }
+                                _ => {
+                                    slot.auto_stop_left = None;
+                                }
+                            }
+                        }
+                        if active_timers == 0 && due.is_empty() {
+                            watcher_state
+                                .auto_stop_watcher
+                                .store(false, Ordering::Release);
+                            break;
+                        }
+                    }
+                    for id in due {
+                        let _ = stop_route(app.clone(), id);
+                    }
+                }
+            })
+        {
+            state.auto_stop_watcher.store(false, Ordering::Release);
+            return Err(invalid("E_INTERNAL", format!("启动自动停止计时失败：{e}")));
+        }
+    }
+    Ok(())
+}
+
+/// 设置画面静止自动停止阈值（秒；仅视频路生效，0 = 关闭；由捕获线程检测并优雅收尾）。
+#[tauri::command]
+pub fn set_idle_stop(app: AppHandle, route_ids: Vec<String>, secs: u64) -> Result<(), String> {
+    if secs == 0 || route_ids.is_empty() {
+        return Ok(());
+    }
+    let state = app.state::<Arc<CommandsState>>();
+    let routes = state.routes.lock().expect("路由表锁");
+    for id in route_ids {
+        if let Some(handle) = routes.get(&id).and_then(|s| s.handle.as_ref()) {
+            handle.set_idle_stop_secs(secs);
+        }
+    }
     Ok(())
 }
 
@@ -3318,6 +3382,7 @@ mod tests {
                 border_token: None,
                 region_recording: None,
                 capture_warning: None,
+                auto_stop_left: None,
             },
         );
     }

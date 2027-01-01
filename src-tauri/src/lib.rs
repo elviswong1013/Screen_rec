@@ -527,6 +527,7 @@ pub fn run() {
             commands::pause_route,
             commands::resume_route,
             commands::schedule_auto_stop,
+            commands::set_idle_stop,
             commands::stop_route,
             commands::stop_all,
             commands::start_audio_only,

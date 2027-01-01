@@ -488,6 +488,21 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); width
 }
 .route-foot { display: flex; gap: 8px; margin-top: auto; }
 .route-foot .spacer { flex: 1; }
+.timer-edit {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  padding: 7px 8px;
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+.timer-edit input {
+  width: 60px;
+  padding: 3px 6px;
+  font-size: 12px;
+}
 
 /* ---------- 截图视图 ---------- */
 .shot-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; margin-bottom: 20px; }
